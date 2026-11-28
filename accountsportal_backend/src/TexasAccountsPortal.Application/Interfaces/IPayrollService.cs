@@ -17,5 +17,13 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<SalaryPaymentResponse?> GetSalaryPaymentByIdAsync(long id, CancellationToken ct = default);
         Task<SalaryPaymentResponse> CreateSalaryPaymentAsync(CreateSalaryPaymentRequest request, long paidByUserId, CancellationToken ct = default);
         Task<SalaryPaymentResponse> UpdateSalaryPaymentStatusAsync(long id, UpdateSalaryPaymentStatusRequest request, long actionUserId, CancellationToken ct = default);
+
+        Task<StaffWalletsDashboardResponse> GetStaffWalletsAsync(string? portalType = null, string? status = null, CancellationToken ct = default);
+        Task<StaffWalletStatementResponse?> GetStaffWalletStatementAsync(long salaryProfileId, int? month = null, int? year = null, string? transactionType = null, CancellationToken ct = default);
+        Task<IEnumerable<MonthlyAccrualPreviewItemResponse>> PreviewMonthlyAccrualAsync(int month, int year, CancellationToken ct = default);
+        Task<RunMonthlyAccrualResponse> RunMonthlyAccrualAsync(RunMonthlyAccrualRequest request, long actorUserId, CancellationToken ct = default);
+        Task<StaffWalletTransactionResponse> RecordWalletAdjustmentAsync(long salaryProfileId, WalletAdjustmentRequest request, long actorUserId, CancellationToken ct = default);
+        Task<PayrollScheduleResponse> GetPayrollScheduleAsync(CancellationToken ct = default);
+        Task<PayrollScheduleResponse> UpdatePayrollScheduleAsync(UpdatePayrollScheduleRequest request, long actorUserId, CancellationToken ct = default);
     }
 }

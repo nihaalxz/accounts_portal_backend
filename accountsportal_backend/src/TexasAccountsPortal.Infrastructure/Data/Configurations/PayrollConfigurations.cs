@@ -15,11 +15,14 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(s => s.Currency).IsRequired().HasMaxLength(10);
             builder.Property(s => s.BasicSalary).HasColumnType("decimal(19,3)");
             builder.Property(s => s.DefaultMonthlyIncentive).HasColumnType("decimal(19,3)");
+            builder.Property(s => s.Wallet).HasColumnType("decimal(19,3)").HasDefaultValue(0m);
             builder.Property(s => s.Status).IsRequired().HasMaxLength(50);
             builder.Property(s => s.Remarks).HasMaxLength(500);
+            builder.Property(s => s.RowVersion).IsRowVersion();
 
             builder.Property(s => s.EmployeeName).HasMaxLength(255).HasDefaultValue(string.Empty);
             builder.Property(s => s.EmployeeEmail).HasMaxLength(255).HasDefaultValue(string.Empty);
+            builder.Property(s => s.Designation).HasMaxLength(100);
 
             builder.HasIndex(s => new { s.PortalType, s.PortalUserId });
             builder.HasIndex(s => s.Status);
@@ -60,6 +63,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(p => p.NetSalary).HasColumnType("decimal(19,3)");
             builder.Property(p => p.PaymentMethod).IsRequired().HasMaxLength(50);
             builder.Property(p => p.TransactionReference).HasMaxLength(255);
+            builder.Property(p => p.PayoutType).IsRequired().HasMaxLength(50).HasDefaultValue("SalaryPayout");
             builder.Property(p => p.Status).IsRequired().HasMaxLength(50);
             builder.Property(p => p.Remarks).HasMaxLength(500);
 
@@ -79,6 +83,45 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
                 .OnDelete(DeleteBehavior.Restrict);
 
             builder.HasIndex(p => new { p.SalaryProfileId, p.PayrollMonth, p.PayrollYear });
+        }
+    }
+
+    public class StaffWalletTransactionConfiguration : IEntityTypeConfiguration<StaffWalletTransaction>
+    {
+        public void Configure(EntityTypeBuilder<StaffWalletTransaction> builder)
+        {
+            builder.ToTable("staff_wallet_transactions");
+            builder.HasKey(t => t.Id);
+            builder.Property(t => t.TransactionType).IsRequired().HasMaxLength(50);
+            builder.Property(t => t.Amount).HasColumnType("decimal(19,3)");
+            builder.Property(t => t.BalanceBefore).HasColumnType("decimal(19,3)");
+            builder.Property(t => t.BalanceAfter).HasColumnType("decimal(19,3)");
+            builder.Property(t => t.Description).IsRequired().HasMaxLength(500);
+            builder.Property(t => t.Remarks).HasMaxLength(500);
+
+            builder.HasOne(t => t.SalaryProfile)
+                .WithMany()
+                .HasForeignKey(t => t.SalaryProfileId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasIndex(t => new { t.SalaryProfileId, t.CreatedAt });
+            builder.HasIndex(t => t.SalaryPaymentId);
+            builder.HasIndex(t => new { t.SalaryProfileId, t.PayrollYear, t.PayrollMonth })
+                .IsUnique()
+                .HasFilter("[TransactionType] = 'MonthlyAccrual' AND [PayrollYear] IS NOT NULL AND [PayrollMonth] IS NOT NULL");
+        }
+    }
+
+    public class PayrollSettingConfiguration : IEntityTypeConfiguration<PayrollSetting>
+    {
+        public void Configure(EntityTypeBuilder<PayrollSetting> builder)
+        {
+            builder.ToTable("payroll_settings");
+            builder.HasKey(s => s.Id);
+            builder.Property(s => s.AutoAccrualEnabled).HasDefaultValue(true);
+            builder.Property(s => s.UseLastDayOfMonth).HasDefaultValue(true);
+            builder.Property(s => s.AccrualDayOfMonth).HasDefaultValue(31);
+            builder.Property(s => s.AccrualHourAst).HasDefaultValue(23);
         }
     }
 }

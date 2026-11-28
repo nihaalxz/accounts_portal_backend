@@ -1290,6 +1290,45 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.ToTable("outbox_messages", (string)null);
                 });
 
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.PayrollSetting", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AccrualDayOfMonth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(31);
+
+                    b.Property<int>("AccrualHourAst")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(23);
+
+                    b.Property<bool>("AutoAccrualEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("UpdatedBy")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("UseLastDayOfMonth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.HasKey("Id");
+
+                    b.ToTable("payroll_settings", (string)null);
+                });
+
             modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.PendingApproval", b =>
                 {
                     b.Property<long>("Id")
@@ -1530,6 +1569,13 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<string>("PayoutType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("SalaryPayout");
+
                     b.Property<int>("PayrollMonth")
                         .HasColumnType("int");
 
@@ -1741,6 +1787,10 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.Property<decimal>("DefaultMonthlyIncentive")
                         .HasColumnType("decimal(19,3)");
 
+                    b.Property<string>("Designation")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<DateTime>("EffectiveFrom")
                         .HasColumnType("datetime2");
 
@@ -1778,6 +1828,12 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -1785,6 +1841,11 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Wallet")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("decimal(19,3)")
+                        .HasDefaultValue(0m);
 
                     b.HasKey("Id");
 
@@ -1795,6 +1856,71 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.HasIndex("PortalType", "PortalUserId");
 
                     b.ToTable("staff_salary_profiles", (string)null);
+                });
+
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.StaffWalletTransaction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<decimal>("BalanceBefore")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("CreatedBy")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("FinancialTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("PayrollMonth")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("PayrollYear")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("SalaryPaymentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("SalaryProfileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TransactionType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SalaryPaymentId");
+
+                    b.HasIndex("SalaryProfileId", "CreatedAt");
+
+                    b.HasIndex("SalaryProfileId", "PayrollYear", "PayrollMonth")
+                        .IsUnique()
+                        .HasFilter("[TransactionType] = 'MonthlyAccrual' AND [PayrollYear] IS NOT NULL AND [PayrollMonth] IS NOT NULL");
+
+                    b.ToTable("staff_wallet_transactions", (string)null);
                 });
 
             modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.Supplier", b =>
@@ -2127,6 +2253,17 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("SalaryProfileId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SalaryProfile");
+                });
+
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.StaffWalletTransaction", b =>
+                {
+                    b.HasOne("TexasAccountsPortal.Domain.Entities.StaffSalaryProfile", "SalaryProfile")
+                        .WithMany()
+                        .HasForeignKey("SalaryProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("SalaryProfile");

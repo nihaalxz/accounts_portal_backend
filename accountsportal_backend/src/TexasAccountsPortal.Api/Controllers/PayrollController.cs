@@ -9,7 +9,7 @@ using TexasAccountsPortal.Contracts.Payroll;
 
 namespace TexasAccountsPortal.Api.Controllers
 {
-    [Authorize]
+    [Authorize(Policy = "RequireAccountant")]
     [ApiController]
     [Route("api/[controller]")]
     public class PayrollController : ApiControllerBase
@@ -178,6 +178,138 @@ namespace TexasAccountsPortal.Api.Controllers
             catch (KeyNotFoundException ex)
             {
                 return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// GET /api/payroll/wallets
+        /// Returns staff salary wallet balances and aggregate owed/advance totals.
+        /// </summary>
+        [HttpGet("wallets")]
+        public async Task<ActionResult<StaffWalletsDashboardResponse>> GetStaffWallets(
+            [FromQuery] string? portalType = null,
+            [FromQuery] string? status = null,
+            CancellationToken ct = default)
+        {
+            var result = await _payrollService.GetStaffWalletsAsync(portalType, status, ct);
+            return Ok(result);
+        }
+
+        /// <summary>
+        /// GET /api/payroll/wallets/{profileId}/statement
+        /// Returns the chronological wallet ledger for a staff salary profile.
+        /// </summary>
+        [HttpGet("wallets/{profileId:long}/statement")]
+        public async Task<ActionResult<StaffWalletStatementResponse>> GetStaffWalletStatement(
+            [FromRoute] long profileId,
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null,
+            [FromQuery] string? type = null,
+            CancellationToken ct = default)
+        {
+            var statement = await _payrollService.GetStaffWalletStatementAsync(profileId, month, year, type, ct);
+            if (statement == null) return NotFound(new { Message = $"Salary profile #{profileId} not found." });
+            return Ok(statement);
+        }
+
+        /// <summary>
+        /// GET /api/payroll/accruals/preview
+        /// Previews active salary profiles eligible for monthly accrual.
+        /// </summary>
+        [HttpGet("accruals/preview")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<IEnumerable<MonthlyAccrualPreviewItemResponse>>> PreviewMonthlyAccrual(
+            [FromQuery] int month,
+            [FromQuery] int year,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var items = await _payrollService.PreviewMonthlyAccrualAsync(month, year, ct);
+                return Ok(items);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// POST /api/payroll/accruals
+        /// Posts monthly salary accruals (-BasicSalary - DefaultMonthlyIncentive + optional adjustments) idempotently.
+        /// </summary>
+        [HttpPost("accruals")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<RunMonthlyAccrualResponse>> RunMonthlyAccrual(
+            [FromBody] RunMonthlyAccrualRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var result = await _payrollService.RunMonthlyAccrualAsync(request, GetCurrentUserId(), ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// POST /api/payroll/wallets/{profileId}/adjustments
+        /// Posts an OpeningBalance, ExtraIncentive, Deduction, or Adjustment entry to a staff wallet.
+        /// </summary>
+        [HttpPost("wallets/{profileId:long}/adjustments")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<StaffWalletTransactionResponse>> RecordWalletAdjustment(
+            [FromRoute] long profileId,
+            [FromBody] WalletAdjustmentRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var result = await _payrollService.RecordWalletAdjustmentAsync(profileId, request, GetCurrentUserId(), ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// GET /api/payroll/schedule
+        /// Returns the configured automatic salary wallet accrual schedule.
+        /// </summary>
+        [HttpGet("schedule")]
+        public async Task<ActionResult<PayrollScheduleResponse>> GetPayrollSchedule(CancellationToken ct = default)
+        {
+            var schedule = await _payrollService.GetPayrollScheduleAsync(ct);
+            return Ok(schedule);
+        }
+
+        /// <summary>
+        /// PUT /api/payroll/schedule
+        /// Updates the automatic monthly salary wallet reset/accrual day and hour (AST).
+        /// </summary>
+        [HttpPut("schedule")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<PayrollScheduleResponse>> UpdatePayrollSchedule(
+            [FromBody] UpdatePayrollScheduleRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var updated = await _payrollService.UpdatePayrollScheduleAsync(request, GetCurrentUserId(), ct);
+                return Ok(updated);
             }
             catch (InvalidOperationException ex)
             {

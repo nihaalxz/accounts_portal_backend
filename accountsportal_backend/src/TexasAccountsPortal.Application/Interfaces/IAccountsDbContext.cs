@@ -42,6 +42,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         IQueryable<StaffSalaryProfile> StaffSalaryProfiles { get; }
         IQueryable<SalaryRevision> SalaryRevisions { get; }
         IQueryable<SalaryPayment> SalaryPayments { get; }
+        IQueryable<StaffWalletTransaction> StaffWalletTransactions { get; }
+        IQueryable<PayrollSetting> PayrollSettings { get; }
 
         void Add<T>(T entity) where T : class;
         void Remove<T>(T entity) where T : class;

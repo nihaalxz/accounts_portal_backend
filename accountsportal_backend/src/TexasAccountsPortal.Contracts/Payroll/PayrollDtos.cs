@@ -4,14 +4,18 @@ using System.Collections.Generic;
 namespace TexasAccountsPortal.Contracts.Payroll
 {
     public record CreateSalaryProfileRequest(
-        string PortalType, // "Account" | "Sales" | "Operational"
+        string PortalType, // "Account" | "Sales" | "Operational" | "Other"
         long PortalUserId,
-        string EmployeeCode,
-        decimal BasicSalary,
-        decimal DefaultMonthlyIncentive,
-        string Currency,
-        DateTime EffectiveFrom,
-        string? Remarks
+        string? EmployeeCode = null,
+        decimal BasicSalary = 0m,
+        decimal DefaultMonthlyIncentive = 0m,
+        string? Currency = "BHD",
+        DateTime EffectiveFrom = default,
+        string? Remarks = null,
+        decimal? OpeningBalance = null,
+        string? EmployeeName = null,
+        string? EmployeeEmail = null,
+        string? Designation = null
     );
 
     public record UpdateSalaryProfileRequest(
@@ -37,7 +41,9 @@ namespace TexasAccountsPortal.Contracts.Payroll
         string Status,
         string? Remarks,
         DateTime CreatedAt,
-        DateTime? UpdatedAt
+        DateTime? UpdatedAt,
+        decimal Wallet = 0m,
+        string? Designation = null
     );
 
     public record SalaryRevisionResponse(
@@ -68,7 +74,8 @@ namespace TexasAccountsPortal.Contracts.Payroll
         string? TransactionReference,
         DateTime PaymentDate,
         string Status, // "Pending" | "Paid"
-        string? Remarks
+        string? Remarks,
+        string? PayoutType = null // "SalaryPayout" | "Advance" | "ExtraIncentive"
     );
 
     public record UpdateSalaryPaymentStatusRequest(
@@ -102,7 +109,8 @@ namespace TexasAccountsPortal.Contracts.Payroll
         string Status,
         string? Remarks,
         DateTime CreatedAt,
-        DateTime? UpdatedAt
+        DateTime? UpdatedAt,
+        string PayoutType = "SalaryPayout"
     );
     public record StaffUserLookupResponse(
         string PortalType,
@@ -110,5 +118,118 @@ namespace TexasAccountsPortal.Contracts.Payroll
         string Name,
         string Email,
         string? Role
+    );
+
+    public record StaffWalletSummaryResponse(
+        long SalaryProfileId,
+        string PortalType,
+        long PortalUserId,
+        string EmployeeName,
+        string EmployeeEmail,
+        string EmployeeCode,
+        decimal BasicSalary,
+        decimal DefaultMonthlyIncentive,
+        string Currency,
+        decimal Wallet,
+        string WalletStatus, // "Owed" | "Advance" | "Settled"
+        DateTime EffectiveFrom,
+        string Status,
+        int? LastAccruedMonth,
+        int? LastAccruedYear,
+        DateTime? LastTransactionAt,
+        string? Designation = null
+    );
+
+    public record StaffWalletsDashboardResponse(
+        decimal TotalOwedToStaff,
+        decimal TotalAdvancesPaid,
+        decimal NetWalletBalance,
+        int OwedStaffCount,
+        int AdvanceStaffCount,
+        int SettledStaffCount,
+        List<StaffWalletSummaryResponse> Wallets
+    );
+
+    public record StaffWalletTransactionResponse(
+        long Id,
+        long SalaryProfileId,
+        string TransactionType,
+        decimal Amount,
+        decimal BalanceBefore,
+        decimal BalanceAfter,
+        int? PayrollMonth,
+        int? PayrollYear,
+        long? SalaryPaymentId,
+        long? FinancialTransactionId,
+        string Description,
+        string? Remarks,
+        long CreatedBy,
+        DateTime CreatedAt
+    );
+
+    public record StaffWalletStatementResponse(
+        StaffWalletSummaryResponse Profile,
+        List<StaffWalletTransactionResponse> Transactions
+    );
+
+    public record MonthlyAccrualPreviewItemResponse(
+        long SalaryProfileId,
+        string EmployeeName,
+        string EmployeeCode,
+        string PortalType,
+        decimal BasicSalary,
+        decimal DefaultMonthlyIncentive,
+        decimal CurrentWallet,
+        bool AlreadyAccrued,
+        DateTime EffectiveFrom
+    );
+
+    public record MonthlyAccrualItemRequest(
+        long SalaryProfileId,
+        decimal ExtraIncentive = 0m,
+        decimal Deduction = 0m,
+        string? Remarks = null
+    );
+
+    public record RunMonthlyAccrualRequest(
+        int PayrollMonth,
+        int PayrollYear,
+        List<MonthlyAccrualItemRequest>? Items = null,
+        DateTime? TransactionDate = null
+    );
+
+    public record RunMonthlyAccrualResponse(
+        int PayrollMonth,
+        int PayrollYear,
+        int AccruedCount,
+        int SkippedCount,
+        decimal TotalAccruedAmount,
+        List<StaffWalletTransactionResponse> CreatedTransactions
+    );
+
+    public record WalletAdjustmentRequest(
+        string AdjustmentType, // "OpeningBalance" | "ExtraIncentive" | "Deduction" | "Adjustment"
+        decimal Amount,
+        string Description,
+        int? PayrollMonth = null,
+        int? PayrollYear = null,
+        string? Remarks = null,
+        DateTime? TransactionDate = null
+    );
+
+    public record PayrollScheduleResponse(
+        bool AutoAccrualEnabled,
+        bool UseLastDayOfMonth,
+        int AccrualDayOfMonth,
+        int AccrualHourAst,
+        DateTime NextScheduledRunAst,
+        DateTime UpdatedAt
+    );
+
+    public record UpdatePayrollScheduleRequest(
+        bool AutoAccrualEnabled,
+        bool UseLastDayOfMonth,
+        int AccrualDayOfMonth,
+        int AccrualHourAst
     );
 }

@@ -151,6 +151,24 @@ public sealed class DocumentsController : ControllerBase
         return await BuildReportPdfInternal("report", "salesman-detail", id, ct);
     }
 
+    /// <summary>
+    /// Individual Staff Salary Wallet Statement PDF helper endpoint.
+    /// </summary>
+    [HttpGet("payroll/wallet/{id:long}/statement/pdf")]
+    public async Task<IActionResult> GetStaffWalletStatementPdf(long id, CancellationToken ct = default)
+    {
+        return await BuildReportPdfInternal("report", "staff-wallet-statement", id, ct);
+    }
+
+    /// <summary>
+    /// Individual Staff Payslip Voucher PDF helper endpoint.
+    /// </summary>
+    [HttpGet("payroll/slip/{id:long}/pdf")]
+    public async Task<IActionResult> GetSalarySlipPdf(long id, CancellationToken ct = default)
+    {
+        return await BuildReportPdfInternal("receipt", "salary-slip", id, ct);
+    }
+
     private async Task<IActionResult> BuildReportPdfInternal(string category, string type, long? id, CancellationToken ct)
     {
         var queryDict = Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), System.StringComparer.OrdinalIgnoreCase);

@@ -228,12 +228,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         {
                             if (long.TryParse(expense.CorrelationId.Substring(13), out long salId))
                             {
-                                var salPayment = await _db.SalaryPayments.FirstOrDefaultAsync(sp => sp.Id == salId, ct);
+                                var salPayment = await _db.SalaryPayments
+                                    .Include(sp => sp.SalaryProfile)
+                                    .FirstOrDefaultAsync(sp => sp.Id == salId, ct);
                                 if (salPayment != null && salPayment.Status != "Paid")
                                 {
                                     salPayment.Status = "Paid";
                                     salPayment.PaidByUserId = actorUserId;
                                     salPayment.UpdatedAt = DateTime.UtcNow;
+                                    await StaffSalaryWalletHelper.ApplyPaidSalaryPaymentToWalletAsync(
+                                        _db,
+                                        salPayment,
+                                        engineResult.FinancialTransactionId,
+                                        actorUserId,
+                                        ct);
                                 }
                             }
                         }

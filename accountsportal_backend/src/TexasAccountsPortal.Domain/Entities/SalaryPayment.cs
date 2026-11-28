@@ -18,6 +18,7 @@ namespace TexasAccountsPortal.Domain.Entities
         public long? CashAccountId { get; set; }
         public long? BankAccountId { get; set; }
         public string TransactionReference { get; set; } = string.Empty;
+        public string PayoutType { get; set; } = "SalaryPayout"; // "SalaryPayout" | "Advance" | "ExtraIncentive"
         public DateTime PaymentDate { get; set; } = DateTime.UtcNow;
         public long PaidByUserId { get; set; }
         public string Status { get; set; } = "Pending"; // "Pending", "Paid", "Cancelled"

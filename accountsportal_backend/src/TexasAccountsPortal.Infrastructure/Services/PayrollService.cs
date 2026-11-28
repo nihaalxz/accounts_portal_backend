@@ -8,6 +8,7 @@ using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Payroll;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
+using TexasAccountsPortal.Domain.Services;
 
 namespace TexasAccountsPortal.Infrastructure.Services
 {
@@ -16,15 +17,18 @@ namespace TexasAccountsPortal.Infrastructure.Services
         private readonly IAccountsDbContext _dbContext;
         private readonly ISalesPortalClient _salesPortalClient;
         private readonly IOperationalPortalClient _operationalPortalClient;
+        private readonly IDocumentNumberGenerator? _documentNumberGenerator;
 
         public PayrollService(
             IAccountsDbContext dbContext,
             ISalesPortalClient salesPortalClient,
-            IOperationalPortalClient operationalPortalClient)
+            IOperationalPortalClient operationalPortalClient,
+            IDocumentNumberGenerator? documentNumberGenerator = null)
         {
             _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
             _salesPortalClient = salesPortalClient ?? throw new ArgumentNullException(nameof(salesPortalClient));
             _operationalPortalClient = operationalPortalClient ?? throw new ArgumentNullException(nameof(operationalPortalClient));
+            _documentNumberGenerator = documentNumberGenerator;
         }
 
         public async Task<IEnumerable<StaffUserLookupResponse>> GetAllStaffUsersAsync(CancellationToken ct = default)
@@ -110,7 +114,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     p.Status,
                     p.Remarks,
                     p.CreatedAt,
-                    p.UpdatedAt
+                    p.UpdatedAt,
+                    p.Wallet,
+                    p.Designation
                 );
             });
         }
@@ -139,34 +145,92 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.Status,
                 p.Remarks,
                 p.CreatedAt,
-                p.UpdatedAt
+                p.UpdatedAt,
+                p.Wallet,
+                p.Designation
             );
         }
 
         public async Task<SalaryProfileResponse> CreateSalaryProfileAsync(CreateSalaryProfileRequest request, CancellationToken ct = default)
         {
-            var portalTypeNormalized = request.PortalType.Trim();
-            var existing = await _dbContext.StaffSalaryProfiles
-                .FirstOrDefaultAsync(p => p.PortalType.ToLower() == portalTypeNormalized.ToLower() && p.PortalUserId == request.PortalUserId, ct);
+            var portalTypeRaw = string.IsNullOrWhiteSpace(request.PortalType) ? "Other" : request.PortalType.Trim();
+            bool isOtherStaff = string.Equals(portalTypeRaw, "Other", StringComparison.OrdinalIgnoreCase);
+            var portalTypeNormalized = isOtherStaff
+                ? "Other"
+                : string.Equals(portalTypeRaw, "Account", StringComparison.OrdinalIgnoreCase) ? "Account"
+                : string.Equals(portalTypeRaw, "Sales", StringComparison.OrdinalIgnoreCase) ? "Sales"
+                : string.Equals(portalTypeRaw, "Operational", StringComparison.OrdinalIgnoreCase) ? "Operational"
+                : throw new InvalidOperationException("Invalid PortalType. Supported: 'Account', 'Sales', 'Operational', 'Other'.");
 
-            if (existing != null)
+            string employeeName;
+            string employeeEmail;
+            long portalUserId;
+            string employeeCode;
+
+            if (isOtherStaff)
             {
-                throw new InvalidOperationException($"Salary profile already exists for {portalTypeNormalized} user #{request.PortalUserId}.");
-            }
+                if (string.IsNullOrWhiteSpace(request.EmployeeName))
+                {
+                    throw new InvalidOperationException("Staff name is required for non-portal staff.");
+                }
 
-            var staffLookup = await GetStaffUserLookupAsync(new[] { (portalTypeNormalized.ToLower(), request.PortalUserId) }, ct);
-            staffLookup.TryGetValue((portalTypeNormalized.ToLower(), request.PortalUserId), out var staffUser);
+                employeeName = request.EmployeeName.Trim();
+                employeeEmail = request.EmployeeEmail?.Trim() ?? string.Empty;
+                portalUserId = 0L;
+
+                var existingOther = await _dbContext.StaffSalaryProfiles
+                    .FirstOrDefaultAsync(p =>
+                        p.PortalType.ToLower() == "other" &&
+                        p.Status == "Active" &&
+                        p.EmployeeName.ToLower() == employeeName.ToLower(), ct);
+                if (existingOther != null)
+                {
+                    throw new InvalidOperationException($"An active salary profile already exists for non-portal staff '{employeeName}'.");
+                }
+
+                employeeCode = string.IsNullOrWhiteSpace(request.EmployeeCode)
+                    ? $"OTH-{DateTime.UtcNow:yyMMddHHmmss}"
+                    : request.EmployeeCode.Trim();
+            }
+            else
+            {
+                if (request.PortalUserId <= 0)
+                {
+                    throw new InvalidOperationException("Please select a valid staff member.");
+                }
+
+                var existing = await _dbContext.StaffSalaryProfiles
+                    .FirstOrDefaultAsync(p => p.PortalType.ToLower() == portalTypeNormalized.ToLower() && p.PortalUserId == request.PortalUserId, ct);
+
+                if (existing != null)
+                {
+                    throw new InvalidOperationException($"Salary profile already exists for {portalTypeNormalized} user #{request.PortalUserId}.");
+                }
+
+                var staffLookup = await GetStaffUserLookupAsync(new[] { (portalTypeNormalized.ToLower(), request.PortalUserId) }, ct);
+                staffLookup.TryGetValue((portalTypeNormalized.ToLower(), request.PortalUserId), out var staffUser);
+
+                portalUserId = request.PortalUserId;
+                employeeName = !string.IsNullOrWhiteSpace(staffUser.name)
+                    ? staffUser.name!
+                    : (!string.IsNullOrWhiteSpace(request.EmployeeName) ? request.EmployeeName.Trim() : $"Staff #{request.PortalUserId}");
+                employeeEmail = staffUser.email ?? request.EmployeeEmail?.Trim() ?? string.Empty;
+                employeeCode = string.IsNullOrWhiteSpace(request.EmployeeCode)
+                    ? $"{portalTypeNormalized.ToUpper()[..3]}-{request.PortalUserId}"
+                    : request.EmployeeCode.Trim();
+            }
 
             var profile = new StaffSalaryProfile
             {
                 PortalType = portalTypeNormalized,
-                PortalUserId = request.PortalUserId,
-                EmployeeName = staffUser.name ?? $"Staff #{request.PortalUserId}",
-                EmployeeEmail = staffUser.email ?? string.Empty,
-                EmployeeCode = string.IsNullOrWhiteSpace(request.EmployeeCode) ? $"{portalTypeNormalized.ToUpper().Substring(0, 3)}-{request.PortalUserId}" : request.EmployeeCode.Trim(),
+                PortalUserId = portalUserId,
+                EmployeeName = employeeName,
+                EmployeeEmail = employeeEmail,
+                EmployeeCode = employeeCode,
+                Designation = string.IsNullOrWhiteSpace(request.Designation) ? null : request.Designation.Trim(),
                 BasicSalary = request.BasicSalary,
                 DefaultMonthlyIncentive = request.DefaultMonthlyIncentive,
-                Currency = string.IsNullOrWhiteSpace(request.Currency) ? "BHD" : request.Currency.Trim(),
+                Currency = "BHD",
                 EffectiveFrom = request.EffectiveFrom == default ? DateTime.UtcNow : request.EffectiveFrom,
                 Status = "Active",
                 Remarks = request.Remarks,
@@ -176,6 +240,25 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             _dbContext.Add(profile);
             await _dbContext.SaveChangesAsync(ct);
+
+            if (isOtherStaff && string.IsNullOrWhiteSpace(request.EmployeeCode))
+            {
+                profile.EmployeeCode = $"OTH-{profile.Id}";
+                await _dbContext.SaveChangesAsync(ct);
+            }
+
+            if (request.OpeningBalance.HasValue && request.OpeningBalance.Value != 0m)
+            {
+                StaffSalaryWalletHelper.ApplySignedWalletEntry(
+                    _dbContext,
+                    profile,
+                    StaffWalletTransactionTypes.OpeningBalance,
+                    request.OpeningBalance.Value,
+                    "Opening balance carried forward from previous period",
+                    1L,
+                    remarks: request.Remarks);
+                await _dbContext.SaveChangesAsync(ct);
+            }
 
             return (await GetSalaryProfileByIdAsync(profile.Id, ct))!;
         }
@@ -286,7 +369,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     p.SalaryProfileId,
                     portalTypeStr,
                     portalUserId,
-                    user.name ?? $"Staff #{portalUserId}",
+                    user.name ?? (string.IsNullOrWhiteSpace(p.SalaryProfile?.EmployeeName) ? $"Staff #{portalUserId}" : p.SalaryProfile!.EmployeeName),
                     p.SalaryProfile?.EmployeeCode ?? string.Empty,
                     p.PayrollMonth,
                     p.PayrollYear,
@@ -307,7 +390,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     p.Status,
                     p.Remarks,
                     p.CreatedAt,
-                    p.UpdatedAt
+                    p.UpdatedAt,
+                    p.PayoutType
                 );
             });
         }
@@ -334,7 +418,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.SalaryProfileId,
                 portalTypeStr,
                 portalUserId,
-                user.name ?? $"Staff #{portalUserId}",
+                user.name ?? (string.IsNullOrWhiteSpace(p.SalaryProfile?.EmployeeName) ? $"Staff #{portalUserId}" : p.SalaryProfile!.EmployeeName),
                 p.SalaryProfile?.EmployeeCode ?? string.Empty,
                 p.PayrollMonth,
                 p.PayrollYear,
@@ -355,7 +439,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.Status,
                 p.Remarks,
                 p.CreatedAt,
-                p.UpdatedAt
+                p.UpdatedAt,
+                p.PayoutType
             );
         }
 
@@ -364,24 +449,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var profile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == request.SalaryProfileId, ct);
             if (profile == null)
             {
-                var staffUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == request.SalaryProfileId, ct);
-                profile = new StaffSalaryProfile
-                {
-                    PortalType = staffUser != null ? "Account" : "Staff",
-                    PortalUserId = request.SalaryProfileId,
-                    EmployeeName = staffUser?.Name ?? $"Staff #{request.SalaryProfileId}",
-                    EmployeeEmail = staffUser?.Email ?? string.Empty,
-                    EmployeeCode = $"STF-{request.SalaryProfileId}",
-                    BasicSalary = request.BasicSalary,
-                    DefaultMonthlyIncentive = request.Incentive,
-                    Currency = "BHD",
-                    EffectiveFrom = DateTime.UtcNow,
-                    Status = "Active",
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                _dbContext.Add(profile);
-                await _dbContext.SaveChangesAsync(ct);
+                throw new KeyNotFoundException($"Salary profile #{request.SalaryProfileId} not found.");
             }
 
             var methodNormalized = request.PaymentMethod?.Trim();
@@ -408,6 +476,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             decimal netSalary = request.BasicSalary + request.Incentive + request.Bonus + request.Allowance - request.Deduction;
+            if (netSalary <= 0m)
+            {
+                throw new InvalidOperationException("Payout net amount must be greater than zero.");
+            }
+
+            var payoutType = NormalizePayoutType(request.PayoutType);
 
             var postingUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == paidByUserId, ct);
             bool isMasterAccountant = postingUser != null && postingUser.IsMasterAccountant();
@@ -429,6 +503,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 CashAccountId = cashAccountId,
                 BankAccountId = bankAccountId,
                 TransactionReference = request.TransactionReference ?? string.Empty,
+                PayoutType = payoutType,
                 PaymentDate = request.PaymentDate == default ? DateTime.UtcNow : request.PaymentDate,
                 PaidByUserId = paidByUserId,
                 Status = status,
@@ -513,21 +588,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 payment.SalaryProfile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == payment.SalaryProfileId, ct);
             }
 
-            string staffInfo = string.Empty;
-            if (payment.SalaryProfile != null)
-            {
-                var key = (payment.SalaryProfile.PortalType.ToLower(), payment.SalaryProfile.PortalUserId);
-                var staffLookup = await GetStaffUserLookupAsync(new[] { key }, ct);
-                if (staffLookup.TryGetValue(key, out var staffUser) && !string.IsNullOrWhiteSpace(staffUser.name))
-                {
-                    var codeStr = string.IsNullOrWhiteSpace(payment.SalaryProfile.EmployeeCode) ? string.Empty : $" ({payment.SalaryProfile.EmployeeCode})";
-                    staffInfo = $" to {staffUser.name}{codeStr}";
-                }
-                else if (!string.IsNullOrWhiteSpace(payment.SalaryProfile.EmployeeCode))
-                {
-                    staffInfo = $" to Employee {payment.SalaryProfile.EmployeeCode}";
-                }
-            }
+            string staffInfo = await BuildStaffInfoAsync(payment.SalaryProfile, ct);
 
             var remarksStr = string.IsNullOrWhiteSpace(payment.Remarks) ? string.Empty : $" - {payment.Remarks}";
             var description = $"Salary Payout{staffInfo} for {payment.PayrollMonth:D2}/{payment.PayrollYear}{remarksStr}";
@@ -550,7 +611,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 await _dbContext.SaveChangesAsync(ct);
             }
 
-            string expenseNumber = $"TXSEXP{DateTime.UtcNow.Ticks.ToString()[^6..]}";
+            string expenseNumber = await ExpenseDocumentNumberHelper.GenerateUniqueExpenseNumberAsync(
+                _dbContext,
+                _documentNumberGenerator,
+                ct);
 
             var expenseRecord = Expense.Create(
                 expenseNumber: expenseNumber,
@@ -608,21 +672,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 payment.SalaryProfile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == payment.SalaryProfileId, ct);
             }
 
-            string staffInfo = string.Empty;
-            if (payment.SalaryProfile != null)
-            {
-                var key = (payment.SalaryProfile.PortalType.ToLower(), payment.SalaryProfile.PortalUserId);
-                var staffLookup = await GetStaffUserLookupAsync(new[] { key }, ct);
-                if (staffLookup.TryGetValue(key, out var staffUser) && !string.IsNullOrWhiteSpace(staffUser.name))
-                {
-                    var codeStr = string.IsNullOrWhiteSpace(payment.SalaryProfile.EmployeeCode) ? string.Empty : $" ({payment.SalaryProfile.EmployeeCode})";
-                    staffInfo = $" to {staffUser.name}{codeStr}";
-                }
-                else if (!string.IsNullOrWhiteSpace(payment.SalaryProfile.EmployeeCode))
-                {
-                    staffInfo = $" to Employee {payment.SalaryProfile.EmployeeCode}";
-                }
-            }
+            string staffInfo = await BuildStaffInfoAsync(payment.SalaryProfile, ct);
 
             var remarksStr = string.IsNullOrWhiteSpace(payment.Remarks) ? string.Empty : $" - {payment.Remarks}";
             var description = $"Salary Payout{staffInfo} for {payment.PayrollMonth:D2}/{payment.PayrollYear}{remarksStr}";
@@ -646,6 +696,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
             financialTxn.Approve(actionUser);
 
             _dbContext.Add(financialTxn);
+            await _dbContext.SaveChangesAsync(ct);
+
+            await StaffSalaryWalletHelper.ApplyPaidSalaryPaymentToWalletAsync(
+                _dbContext,
+                payment,
+                financialTxn.Id,
+                actionUser,
+                ct);
 
             var correlationId = $"SalaryPayout_{payment.Id}";
             var existingExpense = await _dbContext.Expenses.FirstOrDefaultAsync(e => e.CorrelationId == correlationId, ct);
@@ -673,7 +731,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 await _dbContext.SaveChangesAsync(ct);
             }
 
-            string expenseNumber = $"TXSEXP{DateTime.UtcNow.Ticks.ToString()[^6..]}";
+            string expenseNumber = await ExpenseDocumentNumberHelper.GenerateUniqueExpenseNumberAsync(
+                _dbContext,
+                _documentNumberGenerator,
+                ct);
 
             var expenseRecord = Expense.Create(
                 expenseNumber: expenseNumber,
@@ -742,20 +803,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 foreach (var p in unSynced)
                 {
-                    string staffInfo = string.Empty;
-                    if (p.SalaryProfile != null)
-                    {
-                        var key = (p.SalaryProfile.PortalType.ToLower(), p.SalaryProfile.PortalUserId);
-                        if (staffLookup.TryGetValue(key, out var staffUser) && !string.IsNullOrWhiteSpace(staffUser.name))
-                        {
-                            var codeStr = string.IsNullOrWhiteSpace(p.SalaryProfile.EmployeeCode) ? string.Empty : $" ({p.SalaryProfile.EmployeeCode})";
-                            staffInfo = $" to {staffUser.name}{codeStr}";
-                        }
-                        else if (!string.IsNullOrWhiteSpace(p.SalaryProfile.EmployeeCode))
-                        {
-                            staffInfo = $" to Employee {p.SalaryProfile.EmployeeCode}";
-                        }
-                    }
+                    string staffInfo = FormatStaffInfo(p.SalaryProfile, staffLookup);
 
                     var remarksStr = string.IsNullOrWhiteSpace(p.Remarks) ? string.Empty : $" - {p.Remarks}";
                     var description = $"Salary Payout{staffInfo} for {p.PayrollMonth:D2}/{p.PayrollYear}{remarksStr}";
@@ -767,7 +815,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         payMethod = PaymentMethod.Bank;
                     }
 
-                    string expenseNumber = $"TXSEXP{DateTime.UtcNow.Ticks.ToString()[^6..]}";
+                    string expenseNumber = await ExpenseDocumentNumberHelper.GenerateUniqueExpenseNumberAsync(
+                _dbContext,
+                _documentNumberGenerator,
+                ct);
 
                     var exp = Expense.Create(
                         expenseNumber: expenseNumber,
@@ -796,6 +847,36 @@ namespace TexasAccountsPortal.Infrastructure.Services
             {
                 Console.WriteLine($"[SyncPaidSalaryPaymentsToExpensesAsync] Error: {ex.Message}");
             }
+        }
+
+        private async Task<string> BuildStaffInfoAsync(StaffSalaryProfile? profile, CancellationToken ct)
+        {
+            if (profile == null) return string.Empty;
+            var key = (profile.PortalType.ToLower(), profile.PortalUserId);
+            var staffLookup = await GetStaffUserLookupAsync(new[] { key }, ct);
+            return FormatStaffInfo(profile, staffLookup);
+        }
+
+        private static string FormatStaffInfo(
+            StaffSalaryProfile? profile,
+            Dictionary<(string portalType, long portalUserId), (string? name, string? email, string? role)> staffLookup)
+        {
+            if (profile == null) return string.Empty;
+            var key = (profile.PortalType.ToLower(), profile.PortalUserId);
+            var resolvedName = staffLookup.TryGetValue(key, out var staffUser) && !string.IsNullOrWhiteSpace(staffUser.name)
+                ? staffUser.name
+                : profile.EmployeeName;
+
+            var codeStr = string.IsNullOrWhiteSpace(profile.EmployeeCode) ? string.Empty : $" ({profile.EmployeeCode})";
+            if (!string.IsNullOrWhiteSpace(resolvedName))
+            {
+                return $" to {resolvedName}{codeStr}";
+            }
+            if (!string.IsNullOrWhiteSpace(profile.EmployeeCode))
+            {
+                return $" to Employee {profile.EmployeeCode}";
+            }
+            return string.Empty;
         }
 
         private async Task<Dictionary<(string portalType, long portalUserId), (string? name, string? email, string? role)>> GetStaffUserLookupAsync(
@@ -857,6 +938,453 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             return lookup;
+        }
+
+        public async Task<StaffWalletsDashboardResponse> GetStaffWalletsAsync(
+            string? portalType = null,
+            string? status = null,
+            CancellationToken ct = default)
+        {
+            var query = _dbContext.StaffSalaryProfiles.AsNoTracking().AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(portalType) && !string.Equals(portalType, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                var pt = portalType.Trim().ToLower();
+                query = query.Where(p => p.PortalType.ToLower() == pt);
+            }
+
+            if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                var st = status.Trim().ToLower();
+                query = query.Where(p => p.Status.ToLower() == st);
+            }
+
+            var profiles = await query.OrderBy(p => p.EmployeeName).ToListAsync(ct);
+            if (!profiles.Any())
+            {
+                return new StaffWalletsDashboardResponse(0m, 0m, 0m, 0, 0, 0, new List<StaffWalletSummaryResponse>());
+            }
+
+            var profileIds = profiles.Select(p => p.Id).ToList();
+            var staffLookup = await GetStaffUserLookupAsync(
+                profiles.Select(p => (p.PortalType.ToLower(), p.PortalUserId)), ct);
+
+            var latestAccruals = await _dbContext.StaffWalletTransactions
+                .AsNoTracking()
+                .Where(t => profileIds.Contains(t.SalaryProfileId) && t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual)
+                .GroupBy(t => t.SalaryProfileId)
+                .Select(g => new
+                {
+                    ProfileId = g.Key,
+                    Latest = g.OrderByDescending(x => x.PayrollYear).ThenByDescending(x => x.PayrollMonth).FirstOrDefault()
+                })
+                .ToDictionaryAsync(x => x.ProfileId, x => x.Latest, ct);
+
+            var latestTxDates = await _dbContext.StaffWalletTransactions
+                .AsNoTracking()
+                .Where(t => profileIds.Contains(t.SalaryProfileId))
+                .GroupBy(t => t.SalaryProfileId)
+                .Select(g => new { ProfileId = g.Key, LastAt = g.Max(x => x.CreatedAt) })
+                .ToDictionaryAsync(x => x.ProfileId, x => (DateTime?)x.LastAt, ct);
+
+            var wallets = profiles.Select(p =>
+            {
+                staffLookup.TryGetValue((p.PortalType.ToLower(), p.PortalUserId), out var staffUser);
+                latestAccruals.TryGetValue(p.Id, out var lastAccrual);
+                latestTxDates.TryGetValue(p.Id, out var lastTxAt);
+
+                return new StaffWalletSummaryResponse(
+                    p.Id,
+                    p.PortalType,
+                    p.PortalUserId,
+                    staffUser.name ?? p.EmployeeName,
+                    staffUser.email ?? p.EmployeeEmail,
+                    p.EmployeeCode,
+                    p.BasicSalary,
+                    p.DefaultMonthlyIncentive,
+                    p.Currency,
+                    p.Wallet,
+                    StaffSalaryWalletHelper.GetWalletStatus(p.Wallet),
+                    p.EffectiveFrom,
+                    p.Status,
+                    lastAccrual?.PayrollMonth,
+                    lastAccrual?.PayrollYear,
+                    lastTxAt,
+                    p.Designation);
+            }).ToList();
+
+            var totalOwed = wallets.Where(w => w.Wallet < 0m).Sum(w => Math.Abs(w.Wallet));
+            var totalAdvances = wallets.Where(w => w.Wallet > 0m).Sum(w => w.Wallet);
+            var netBalance = wallets.Sum(w => w.Wallet);
+
+            return new StaffWalletsDashboardResponse(
+                totalOwed,
+                totalAdvances,
+                netBalance,
+                wallets.Count(w => w.Wallet < 0m),
+                wallets.Count(w => w.Wallet > 0m),
+                wallets.Count(w => w.Wallet == 0m),
+                wallets);
+        }
+
+        public async Task<StaffWalletStatementResponse?> GetStaffWalletStatementAsync(
+            long salaryProfileId,
+            int? month = null,
+            int? year = null,
+            string? transactionType = null,
+            CancellationToken ct = default)
+        {
+            var dashboard = await GetStaffWalletsAsync(ct: ct);
+            var summary = dashboard.Wallets.FirstOrDefault(w => w.SalaryProfileId == salaryProfileId);
+            if (summary == null) return null;
+
+            var txQuery = _dbContext.StaffWalletTransactions
+                .AsNoTracking()
+                .Where(t => t.SalaryProfileId == salaryProfileId);
+
+            if (month.HasValue) txQuery = txQuery.Where(t => t.PayrollMonth == month.Value);
+            if (year.HasValue) txQuery = txQuery.Where(t => t.PayrollYear == year.Value);
+            if (!string.IsNullOrWhiteSpace(transactionType) && !string.Equals(transactionType, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                var tt = transactionType.Trim().ToLower();
+                txQuery = txQuery.Where(t => t.TransactionType.ToLower() == tt);
+            }
+
+            var txns = await txQuery
+                .OrderByDescending(t => t.CreatedAt)
+                .ThenByDescending(t => t.Id)
+                .ToListAsync(ct);
+
+            return new StaffWalletStatementResponse(
+                summary,
+                txns.Select(StaffSalaryWalletHelper.MapTransaction).ToList());
+        }
+
+        public async Task<IEnumerable<MonthlyAccrualPreviewItemResponse>> PreviewMonthlyAccrualAsync(
+            int month,
+            int year,
+            CancellationToken ct = default)
+        {
+            ValidatePeriod(month, year);
+
+            var profiles = await _dbContext.StaffSalaryProfiles
+                .AsNoTracking()
+                .Where(p => p.Status == "Active")
+                .OrderBy(p => p.EmployeeName)
+                .ToListAsync(ct);
+
+            if (!profiles.Any()) return Enumerable.Empty<MonthlyAccrualPreviewItemResponse>();
+
+            var accruedIds = await _dbContext.StaffWalletTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual &&
+                            t.PayrollMonth == month &&
+                            t.PayrollYear == year)
+                .Select(t => t.SalaryProfileId)
+                .ToListAsync(ct);
+            var accruedSet = new HashSet<long>(accruedIds);
+
+            var staffLookup = await GetStaffUserLookupAsync(
+                profiles.Select(p => (p.PortalType.ToLower(), p.PortalUserId)), ct);
+
+            return profiles.Select(p =>
+            {
+                staffLookup.TryGetValue((p.PortalType.ToLower(), p.PortalUserId), out var staffUser);
+                return new MonthlyAccrualPreviewItemResponse(
+                    p.Id,
+                    staffUser.name ?? p.EmployeeName,
+                    p.EmployeeCode,
+                    p.PortalType,
+                    p.BasicSalary,
+                    p.DefaultMonthlyIncentive,
+                    p.Wallet,
+                    accruedSet.Contains(p.Id),
+                    p.EffectiveFrom);
+            }).ToList();
+        }
+
+        public async Task<RunMonthlyAccrualResponse> RunMonthlyAccrualAsync(
+            RunMonthlyAccrualRequest request,
+            long actorUserId,
+            CancellationToken ct = default)
+        {
+            ValidatePeriod(request.PayrollMonth, request.PayrollYear);
+
+            var periodEnd = new DateTime(request.PayrollYear, request.PayrollMonth, DateTime.DaysInMonth(request.PayrollYear, request.PayrollMonth), 23, 59, 59);
+            var requestedMap = request.Items?
+                .GroupBy(i => i.SalaryProfileId)
+                .ToDictionary(g => g.Key, g => g.Last());
+
+            var query = _dbContext.StaffSalaryProfiles.Where(p => p.Status == "Active");
+            if (requestedMap != null && requestedMap.Count > 0)
+            {
+                var targetIds = requestedMap.Keys.ToList();
+                query = query.Where(p => targetIds.Contains(p.Id));
+            }
+
+            var profiles = await query.OrderBy(p => p.Id).ToListAsync(ct);
+            var accruedIds = await _dbContext.StaffWalletTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual &&
+                            t.PayrollMonth == request.PayrollMonth &&
+                            t.PayrollYear == request.PayrollYear)
+                .Select(t => t.SalaryProfileId)
+                .ToListAsync(ct);
+            var accruedSet = new HashSet<long>(accruedIds);
+
+            var createdTxns = new List<StaffWalletTransaction>();
+            int skippedCount = 0;
+            decimal totalAccrued = 0m;
+
+            foreach (var profile in profiles)
+            {
+                if (accruedSet.Contains(profile.Id) || profile.EffectiveFrom.Date > periodEnd.Date)
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                MonthlyAccrualItemRequest? item = null;
+                requestedMap?.TryGetValue(profile.Id, out item);
+
+                decimal baseSalaryAndFixedInc = profile.BasicSalary + profile.DefaultMonthlyIncentive;
+                decimal extraInc = Math.Max(0m, item?.ExtraIncentive ?? 0m);
+                decimal deduction = Math.Max(0m, item?.Deduction ?? 0m);
+
+                if (baseSalaryAndFixedInc == 0m && extraInc == 0m && deduction == 0m)
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                if (baseSalaryAndFixedInc > 0m)
+                {
+                    var accrualDesc = $"Monthly salary accrual ({request.PayrollMonth:D2}/{request.PayrollYear})";
+                    var accrualTxn = StaffSalaryWalletHelper.ApplySignedWalletEntry(
+                        _dbContext,
+                        profile,
+                        StaffWalletTransactionTypes.MonthlyAccrual,
+                        -baseSalaryAndFixedInc,
+                        accrualDesc,
+                        actorUserId,
+                        payrollMonth: request.PayrollMonth,
+                        payrollYear: request.PayrollYear,
+                        remarks: item?.Remarks,
+                        transactionDate: request.TransactionDate);
+                    createdTxns.Add(accrualTxn);
+                    totalAccrued += baseSalaryAndFixedInc;
+                }
+
+                if (extraInc > 0m)
+                {
+                    var incTxn = StaffSalaryWalletHelper.ApplySignedWalletEntry(
+                        _dbContext,
+                        profile,
+                        StaffWalletTransactionTypes.ExtraIncentiveAccrual,
+                        -extraInc,
+                        $"Extra incentive ({request.PayrollMonth:D2}/{request.PayrollYear})",
+                        actorUserId,
+                        payrollMonth: request.PayrollMonth,
+                        payrollYear: request.PayrollYear,
+                        remarks: item?.Remarks,
+                        transactionDate: request.TransactionDate);
+                    createdTxns.Add(incTxn);
+                    totalAccrued += extraInc;
+                }
+
+                if (deduction > 0m)
+                {
+                    var dedTxn = StaffSalaryWalletHelper.ApplySignedWalletEntry(
+                        _dbContext,
+                        profile,
+                        StaffWalletTransactionTypes.Deduction,
+                        deduction,
+                        $"Salary deduction ({request.PayrollMonth:D2}/{request.PayrollYear})",
+                        actorUserId,
+                        payrollMonth: request.PayrollMonth,
+                        payrollYear: request.PayrollYear,
+                        remarks: item?.Remarks,
+                        transactionDate: request.TransactionDate);
+                    createdTxns.Add(dedTxn);
+                    totalAccrued -= deduction;
+                }
+            }
+
+            if (createdTxns.Count > 0)
+            {
+                await _dbContext.SaveChangesAsync(ct);
+            }
+
+            return new RunMonthlyAccrualResponse(
+                request.PayrollMonth,
+                request.PayrollYear,
+                createdTxns.Count(t => t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual),
+                skippedCount,
+                totalAccrued,
+                createdTxns.Select(StaffSalaryWalletHelper.MapTransaction).ToList());
+        }
+
+        public async Task<StaffWalletTransactionResponse> RecordWalletAdjustmentAsync(
+            long salaryProfileId,
+            WalletAdjustmentRequest request,
+            long actorUserId,
+            CancellationToken ct = default)
+        {
+            var profile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == salaryProfileId, ct);
+            if (profile == null)
+            {
+                throw new KeyNotFoundException($"Salary profile #{salaryProfileId} not found.");
+            }
+
+            if (request.PayrollMonth.HasValue || request.PayrollYear.HasValue)
+            {
+                if (!request.PayrollMonth.HasValue || !request.PayrollYear.HasValue)
+                    throw new InvalidOperationException("Both PayrollMonth and PayrollYear must be provided together.");
+                ValidatePeriod(request.PayrollMonth.Value, request.PayrollYear.Value);
+            }
+
+            var adjType = (request.AdjustmentType ?? string.Empty).Trim();
+            decimal signedDelta;
+            string txType;
+            string defaultDesc;
+
+            if (string.Equals(adjType, "OpeningBalance", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Amount == 0m)
+                    throw new InvalidOperationException("Opening balance amount must be non-zero.");
+                signedDelta = request.Amount;
+                txType = StaffWalletTransactionTypes.OpeningBalance;
+                defaultDesc = "Opening balance carried forward from previous period";
+            }
+            else if (string.Equals(adjType, "ExtraIncentive", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Amount <= 0m)
+                    throw new InvalidOperationException("Extra incentive amount must be greater than zero.");
+                signedDelta = -request.Amount;
+                txType = StaffWalletTransactionTypes.ExtraIncentiveAccrual;
+                defaultDesc = "Extra incentive credited to salary wallet";
+            }
+            else if (string.Equals(adjType, "Deduction", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Amount <= 0m)
+                    throw new InvalidOperationException("Deduction amount must be greater than zero.");
+                signedDelta = request.Amount;
+                txType = StaffWalletTransactionTypes.Deduction;
+                defaultDesc = "Salary deduction applied";
+            }
+            else if (string.Equals(adjType, "Adjustment", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.Amount == 0m)
+                    throw new InvalidOperationException("Adjustment amount must be non-zero.");
+                signedDelta = request.Amount;
+                txType = StaffWalletTransactionTypes.Adjustment;
+                defaultDesc = "Manual salary wallet adjustment";
+            }
+            else
+            {
+                throw new InvalidOperationException("Invalid AdjustmentType. Supported: 'OpeningBalance', 'ExtraIncentive', 'Deduction', 'Adjustment'.");
+            }
+
+            var desc = string.IsNullOrWhiteSpace(request.Description) ? defaultDesc : request.Description.Trim();
+            var txn = StaffSalaryWalletHelper.ApplySignedWalletEntry(
+                _dbContext,
+                profile,
+                txType,
+                signedDelta,
+                desc,
+                actorUserId,
+                payrollMonth: request.PayrollMonth,
+                payrollYear: request.PayrollYear,
+                remarks: request.Remarks,
+                transactionDate: request.TransactionDate);
+
+            await _dbContext.SaveChangesAsync(ct);
+
+            return StaffSalaryWalletHelper.MapTransaction(txn);
+        }
+
+        public async Task<PayrollScheduleResponse> GetPayrollScheduleAsync(CancellationToken ct = default)
+        {
+            var setting = await _dbContext.PayrollSettings.AsNoTracking().OrderBy(s => s.Id).FirstOrDefaultAsync(ct);
+            if (setting == null)
+            {
+                setting = new PayrollSetting();
+            }
+
+            return MapScheduleResponse(setting);
+        }
+
+        public async Task<PayrollScheduleResponse> UpdatePayrollScheduleAsync(
+            UpdatePayrollScheduleRequest request,
+            long actorUserId,
+            CancellationToken ct = default)
+        {
+            if (request.AccrualDayOfMonth is < 1 or > 31)
+                throw new InvalidOperationException("Accrual day of month must be between 1 and 31.");
+            if (request.AccrualHourAst is < 0 or > 23)
+                throw new InvalidOperationException("Accrual hour (AST) must be between 0 and 23.");
+
+            var setting = await _dbContext.PayrollSettings.OrderBy(s => s.Id).FirstOrDefaultAsync(ct);
+            if (setting == null)
+            {
+                setting = new PayrollSetting();
+                _dbContext.Add(setting);
+            }
+
+            setting.AutoAccrualEnabled = request.AutoAccrualEnabled;
+            setting.UseLastDayOfMonth = request.UseLastDayOfMonth;
+            setting.AccrualDayOfMonth = request.UseLastDayOfMonth ? 31 : request.AccrualDayOfMonth;
+            setting.AccrualHourAst = request.AccrualHourAst;
+            setting.UpdatedBy = actorUserId > 0 ? actorUserId : 1L;
+            setting.UpdatedAt = DateTime.UtcNow;
+
+            await _dbContext.SaveChangesAsync(ct);
+
+            return MapScheduleResponse(setting);
+        }
+
+        internal static DateTime ComputeScheduledTriggerAst(int year, int month, bool useLastDayOfMonth, int dayOfMonth, int hourAst)
+        {
+            int daysInMonth = DateTime.DaysInMonth(year, month);
+            int effectiveDay = useLastDayOfMonth ? daysInMonth : Math.Clamp(dayOfMonth, 1, daysInMonth);
+            return new DateTime(year, month, effectiveDay, Math.Clamp(hourAst, 0, 23), 0, 0);
+        }
+
+        private static PayrollScheduleResponse MapScheduleResponse(PayrollSetting setting)
+        {
+            var nowAst = Domain.Common.BahrainTime.Now;
+            var thisMonthTrigger = ComputeScheduledTriggerAst(
+                nowAst.Year, nowAst.Month, setting.UseLastDayOfMonth, setting.AccrualDayOfMonth, setting.AccrualHourAst);
+            var nextMonth = new DateTime(nowAst.Year, nowAst.Month, 1).AddMonths(1);
+            var nextRunAst = nowAst < thisMonthTrigger
+                ? thisMonthTrigger
+                : ComputeScheduledTriggerAst(nextMonth.Year, nextMonth.Month, setting.UseLastDayOfMonth, setting.AccrualDayOfMonth, setting.AccrualHourAst);
+
+            return new PayrollScheduleResponse(
+                setting.AutoAccrualEnabled,
+                setting.UseLastDayOfMonth,
+                setting.AccrualDayOfMonth,
+                setting.AccrualHourAst,
+                nextRunAst,
+                setting.UpdatedAt);
+        }
+
+        private static string NormalizePayoutType(string? payoutType)
+        {
+            if (string.IsNullOrWhiteSpace(payoutType)) return "SalaryPayout";
+            var clean = payoutType.Trim();
+            if (string.Equals(clean, "Advance", StringComparison.OrdinalIgnoreCase)) return "Advance";
+            if (string.Equals(clean, "ExtraIncentive", StringComparison.OrdinalIgnoreCase)) return "ExtraIncentive";
+            if (string.Equals(clean, "SalaryPayout", StringComparison.OrdinalIgnoreCase)) return "SalaryPayout";
+            throw new InvalidOperationException("Invalid PayoutType. Supported: 'SalaryPayout', 'Advance', 'ExtraIncentive'.");
+        }
+
+        private static void ValidatePeriod(int month, int year)
+        {
+            if (month is < 1 or > 12)
+                throw new InvalidOperationException("PayrollMonth must be between 1 and 12.");
+            if (year is < 2000 or > 2100)
+                throw new InvalidOperationException("PayrollYear must be between 2000 and 2100.");
         }
     }
 }

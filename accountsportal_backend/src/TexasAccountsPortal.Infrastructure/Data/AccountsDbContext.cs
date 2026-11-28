@@ -46,6 +46,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
         public DbSet<StaffSalaryProfile> StaffSalaryProfiles => Set<StaffSalaryProfile>();
         public DbSet<SalaryRevision> SalaryRevisions => Set<SalaryRevision>();
         public DbSet<SalaryPayment> SalaryPayments => Set<SalaryPayment>();
+        public DbSet<StaffWalletTransaction> StaffWalletTransactions => Set<StaffWalletTransaction>();
+        public DbSet<PayrollSetting> PayrollSettings => Set<PayrollSetting>();
 
         // Explicit IAccountsDbContext implementations to satisfy signature matching
         IQueryable<AccountsUser> IAccountsDbContext.Users => Users;
@@ -82,6 +84,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
         IQueryable<StaffSalaryProfile> IAccountsDbContext.StaffSalaryProfiles => StaffSalaryProfiles;
         IQueryable<SalaryRevision> IAccountsDbContext.SalaryRevisions => SalaryRevisions;
         IQueryable<SalaryPayment> IAccountsDbContext.SalaryPayments => SalaryPayments;
+        IQueryable<StaffWalletTransaction> IAccountsDbContext.StaffWalletTransactions => StaffWalletTransactions;
+        IQueryable<PayrollSetting> IAccountsDbContext.PayrollSettings => PayrollSettings;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

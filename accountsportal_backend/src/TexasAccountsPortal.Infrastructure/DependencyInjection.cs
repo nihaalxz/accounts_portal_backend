@@ -159,6 +159,7 @@ namespace TexasAccountsPortal.Infrastructure
 
             // Background hosted services
             services.AddHostedService<OutboxProcessor>();
+            services.AddHostedService<MonthlyPayrollAccrualWorker>();
             services.AddHostedService<ProductionStartupValidator>();
             services.AddHostedService<AccountingMappingStartupValidator>();
 
@@ -170,6 +171,8 @@ namespace TexasAccountsPortal.Infrastructure
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.PaymentsReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.TransactionsReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.PendingApprovalsReportDocumentBuilder>();
+            services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.StaffWalletStatementDocumentBuilder>();
+            services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.SalarySlipDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.AccountsReceiptDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Factory.IDocumentBuilderFactory, TexasAccountsPortal.Application.Features.Documents.Factory.DocumentBuilderFactory>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Services.IDocumentPdfService, TexasAccountsPortal.Infrastructure.Pdf.DocumentPdfService>();
