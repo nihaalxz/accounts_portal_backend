@@ -384,21 +384,54 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         public async Task<HeadDetailResponse?> UpdateHeadAsync(long id, UpdateHeadRequest request, CancellationToken ct = default)
         {
-            try
+            var response = await _httpClient.PutAsJsonAsync($"api/internal/operations/heads/{id}", request, ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                var response = await _httpClient.PutAsJsonAsync($"api/internal/operations/heads/{id}", request, ct);
-                if (!response.IsSuccessStatusCode)
-                {
-                    _logger.LogWarning("Failed to update head {HeadId} on Sales Portal: {StatusCode}", id, response.StatusCode);
-                    return null;
-                }
-                return await response.Content.ReadFromJsonAsync<HeadDetailResponse>(cancellationToken: ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error calling internal Sales Portal update head for {HeadId}", id);
+                _logger.LogWarning("Head {HeadId} not found on Sales Portal during update.", id);
                 return null;
             }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(ct);
+                _logger.LogWarning("Failed to update head {HeadId} on Sales Portal: {StatusCode} {Body}", id, response.StatusCode, body);
+                var message = ExtractErrorMessage(body) ?? $"Sales Portal rejected update ({(int)response.StatusCode}).";
+                throw new InvalidOperationException(message);
+            }
+
+            return await response.Content.ReadFromJsonAsync<HeadDetailResponse>(cancellationToken: ct);
+        }
+
+        private static string? ExtractErrorMessage(string? jsonBody)
+        {
+            if (string.IsNullOrWhiteSpace(jsonBody))
+                return null;
+
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(jsonBody);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    if (doc.RootElement.TryGetProperty("message", out var msg) || doc.RootElement.TryGetProperty("Message", out msg))
+                    {
+                        var text = msg.GetString();
+                        if (!string.IsNullOrWhiteSpace(text))
+                            return text;
+                    }
+                    if (doc.RootElement.TryGetProperty("title", out var title))
+                    {
+                        var text = title.GetString();
+                        if (!string.IsNullOrWhiteSpace(text))
+                            return text;
+                    }
+                }
+            }
+            catch
+            {
+                // Non-JSON response body
+            }
+
+            return jsonBody.Length > 300 ? jsonBody[..300] : jsonBody;
         }
 
         public async Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId = null, CancellationToken ct = default)

@@ -578,5 +578,31 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(("/api/internal/wallet/heads/528/credit", outboxId), captured[1]);
             Assert.Equal(("/api/internal/wallet/heads/528/debit", (string?)null), captured[2]);
         }
+
+        [Fact]
+        public async Task SalesPortalClient_UpdateHeadAsync_Handles200And404And400()
+        {
+            var req = new UpdateHeadRequest("jorgein", null, "customer", "+973742", "nihf@gmail.com", "Bahraini", "h");
+
+            // 1. 404 NotFound -> null
+            using (var http404 = new HttpClient(new StubHttpMessageHandler(r => new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = r })))
+            {
+                var client = new SalesPortalClient(http404, Options.Create(new SalesPortalOptions { BaseUrl = "https://api-sales.texastravels.cloud", ApiKey = "test" }), NullLogger<SalesPortalClient>.Instance);
+                var result = await client.UpdateHeadAsync(4, req);
+                Assert.Null(result);
+            }
+
+            // 2. 400 BadRequest -> throws InvalidOperationException with parsed message
+            using (var http400 = new HttpClient(new StubHttpMessageHandler(r => new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                RequestMessage = r,
+                Content = new StringContent("{\"message\":\"Email address is already in use by another customer head.\"}")
+            })))
+            {
+                var client = new SalesPortalClient(http400, Options.Create(new SalesPortalOptions { BaseUrl = "https://api-sales.texastravels.cloud", ApiKey = "test" }), NullLogger<SalesPortalClient>.Instance);
+                var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.UpdateHeadAsync(4, req));
+                Assert.Contains("Email address is already in use", ex.Message);
+            }
+        }
     }
 }

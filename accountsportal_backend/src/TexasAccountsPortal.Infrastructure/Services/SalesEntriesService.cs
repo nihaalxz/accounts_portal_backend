@@ -300,6 +300,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
         {
             // 1. Update on Sales Portal
             var updated = await _salesPortalClient.UpdateHeadAsync(id, request, ct);
+            if (updated == null)
+            {
+                return null;
+            }
 
             // 2. Synchronize local Agent record if exists in Accounts Portal
             try

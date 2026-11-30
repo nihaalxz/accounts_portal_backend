@@ -285,8 +285,15 @@ namespace TexasAccountsPortal.Api.Controllers
                 return BadRequest(new { Message = "First Name is required." });
             }
 
-            var result = await _salesEntriesService.UpdateHeadAsync(id, request, GetCurrentUserId(), ct);
-            return result == null ? NotFound(new { Message = "Head record not found or update failed." }) : Ok(result);
+            try
+            {
+                var result = await _salesEntriesService.UpdateHeadAsync(id, request, GetCurrentUserId(), ct);
+                return result == null ? NotFound(new { Message = "Head record not found or update failed." }) : Ok(result);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
         }
 
         [HttpDelete("heads/{id:long}")]
