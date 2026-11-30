@@ -2929,6 +2929,87 @@ WHERE 1=1
             );
         }
 
+        public async Task<TexasAccountsPortal.Contracts.Reporting.ReconcileHeadWalletResponse> ReconcileHeadWalletAsync(
+            TexasAccountsPortal.Contracts.Reporting.ReconcileHeadWalletRequest request,
+            CancellationToken ct = default)
+        {
+            if (request == null || request.HeadId <= 0)
+            {
+                throw new InvalidOperationException("A valid positive HeadId is required.");
+            }
+
+            var headEntity = await _salesPortalClient.GetHeadByIdAsync(request.HeadId, ct);
+            if (headEntity == null)
+            {
+                throw new InvalidOperationException($"Customer head #{request.HeadId} was not found.");
+            }
+
+            var headName = $"{headEntity.FirstName} {headEntity.LastName}".Trim();
+            var emptyOutbox = new Dictionary<long, List<TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem>>();
+            var target = (request.HeadId, string.IsNullOrWhiteSpace(headName) ? $"Head #{request.HeadId}" : headName, "customer");
+
+            var before = await EvaluateHeadAuditTargetAsync(target, emptyOutbox, ct);
+            if (before == null)
+            {
+                if (request.ExpectedAdjustmentDiff.HasValue && Math.Abs(request.ExpectedAdjustmentDiff.Value) >= 0.001m)
+                {
+                    throw new InvalidOperationException($"Expected adjustment diff {request.ExpectedAdjustmentDiff.Value:0.000}, but head #{request.HeadId} is already balanced (0.000).");
+                }
+
+                return new TexasAccountsPortal.Contracts.Reporting.ReconcileHeadWalletResponse(
+                    HeadId: request.HeadId,
+                    PreviousLiveWallet: headEntity.Wallet,
+                    RealLedgerNet: headEntity.Wallet,
+                    PreviousAdjustmentDiff: 0m,
+                    AppliedAdjustment: 0m,
+                    Action: "None",
+                    NewLiveWallet: headEntity.Wallet,
+                    NewAdjustmentDiff: 0m,
+                    AlreadyBalanced: true
+                );
+            }
+
+            if (request.ExpectedAdjustmentDiff.HasValue &&
+                Math.Abs(before.AdjustmentDiff - request.ExpectedAdjustmentDiff.Value) >= 0.001m)
+            {
+                throw new InvalidOperationException($"Expected adjustment diff {request.ExpectedAdjustmentDiff.Value:0.000}, but live audit shows {before.AdjustmentDiff:0.000}.");
+            }
+
+            var reason = string.IsNullOrWhiteSpace(request.Reason)
+                ? $"Reconciliation alignment to ledger sum for Head #{request.HeadId}"
+                : request.Reason.Trim();
+
+            string action;
+            decimal applied;
+            if (before.AdjustmentDiff > 0)
+            {
+                applied = -before.AdjustmentDiff;
+                action = "DebitHeadWallet";
+                await _salesPortalClient.DebitHeadWalletAsync(request.HeadId, before.AdjustmentDiff, reason, ct);
+            }
+            else
+            {
+                applied = -before.AdjustmentDiff;
+                action = "CreditHeadWallet";
+                await _salesPortalClient.CreditHeadWalletAsync(request.HeadId, -before.AdjustmentDiff, reason, ct);
+            }
+
+            var afterHead = await _salesPortalClient.GetHeadByIdAsync(request.HeadId, ct);
+            var afterAudit = await EvaluateHeadAuditTargetAsync(target, emptyOutbox, ct);
+
+            return new TexasAccountsPortal.Contracts.Reporting.ReconcileHeadWalletResponse(
+                HeadId: request.HeadId,
+                PreviousLiveWallet: before.LiveWallet,
+                RealLedgerNet: before.RealLedgerNet,
+                PreviousAdjustmentDiff: before.AdjustmentDiff,
+                AppliedAdjustment: applied,
+                Action: action,
+                NewLiveWallet: afterHead?.Wallet ?? before.RealLedgerNet,
+                NewAdjustmentDiff: afterAudit?.AdjustmentDiff ?? 0m,
+                AlreadyBalanced: false
+            );
+        }
+
         private async Task<List<(long Id, string Name, string HeadType)>> FetchAllHeadAuditTargetsAsync(
             AccountsDbContext dbContext,
             CancellationToken ct)

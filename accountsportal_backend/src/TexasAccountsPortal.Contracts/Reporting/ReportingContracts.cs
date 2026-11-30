@@ -206,4 +206,22 @@ namespace TexasAccountsPortal.Contracts.Reporting
         bool Succeeded,
         string? Error
     );
+
+    public record ReconcileHeadWalletRequest(
+        long HeadId,
+        decimal? ExpectedAdjustmentDiff = null,
+        string? Reason = null
+    );
+
+    public record ReconcileHeadWalletResponse(
+        long HeadId,
+        decimal PreviousLiveWallet,
+        decimal RealLedgerNet,
+        decimal PreviousAdjustmentDiff,
+        decimal AppliedAdjustment,
+        string Action,
+        decimal NewLiveWallet,
+        decimal NewAdjustmentDiff,
+        bool AlreadyBalanced
+    );
 }

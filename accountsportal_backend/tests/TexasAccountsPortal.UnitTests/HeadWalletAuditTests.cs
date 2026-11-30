@@ -463,5 +463,70 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(0, audit.MismatchedHeadsCount);
             Assert.Empty(audit.Mismatches);
         }
+
+        [Fact]
+        public async Task ReconcileHeadWalletAsync_DebitsHead28_AndEnforcesGuardrails()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"ReconcileHead28Db_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+            var t0 = new DateTime(2026, 11, 7, 15, 0, 0, DateTimeKind.Utc);
+
+            var liveWallet = 20.000m;
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [28] = new(28, "SHAKILA", "SUPER MARKET", "shakila@example.com", "97330000028", "Bahraini", "customer", "active", liveWallet, null, t0)
+            };
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [28] = new()
+                {
+                    new(37, "Visa", "Visa #30", 50.000m, 0m, 0m, t0, "credit"),
+                    new(64, "Visa", "Visa #43", 15.000m, 0m, 0m, t0.AddMinutes(1), "credit"),
+                    new(112, "deposit", "Deposit #101", 0m, 50.000m, 0m, t0.AddMinutes(2), "online"),
+                    new(114, "deposit", "Deposit #103", 0m, 5.000m, 0m, t0.AddMinutes(3), "online"),
+                    new(252, "visa_application_rejection", "Refund #43", 0m, 15.000m, 0m, t0.AddHours(1), null),
+                    new(256, "visa_application_payable_adjustment", "Payable adj #43", 0m, 10.000m, 0m, t0.AddHours(2), null)
+                }
+            };
+
+            var debits = new List<(long HeadId, decimal Amount)>();
+            var fakeClient = new FakeAuditSalesPortalClient(new List<HeadSummaryResponse>(), details, ledgers)
+            {
+                OnDebitHeadWallet = (headId, amount, _, _) =>
+                {
+                    debits.Add((headId, amount));
+                    details[headId] = details[headId] with { Wallet = details[headId].Wallet - amount };
+                    return Task.CompletedTask;
+                }
+            };
+
+            var service = new SalesEntriesService(factory, fakeClient, null!, null!, null!);
+
+            // Guardrail: mismatch on ExpectedAdjustmentDiff rejects without calling Sales Portal
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReconcileHeadWalletAsync(new ReconcileHeadWalletRequest(28, 99.000m)));
+            Assert.Empty(debits);
+
+            // Exact reconcile: debits 5.000m to bring 20.000 -> 15.000
+            var result = await service.ReconcileHeadWalletAsync(new ReconcileHeadWalletRequest(28, 5.000m, "Align Head #28"));
+            Assert.False(result.AlreadyBalanced);
+            Assert.Equal("DebitHeadWallet", result.Action);
+            Assert.Equal(20.000m, result.PreviousLiveWallet);
+            Assert.Equal(15.000m, result.RealLedgerNet);
+            Assert.Equal(5.000m, result.PreviousAdjustmentDiff);
+            Assert.Equal(-5.000m, result.AppliedAdjustment);
+            Assert.Equal(15.000m, result.NewLiveWallet);
+            Assert.Equal(0m, result.NewAdjustmentDiff);
+            Assert.Single(debits);
+            Assert.Equal((28L, 5.000m), debits[0]);
+
+            // Idempotency: second call is a no-op
+            var second = await service.ReconcileHeadWalletAsync(new ReconcileHeadWalletRequest(28));
+            Assert.True(second.AlreadyBalanced);
+            Assert.Equal("None", second.Action);
+            Assert.Single(debits);
+        }
     }
 }

@@ -325,6 +325,28 @@ namespace TexasAccountsPortal.Api.Controllers
             var result = await _salesEntriesService.RetryHeadWalletOutboxAsync(request, ct);
             return Ok(result);
         }
+
+        [HttpPost("head-wallet-audit/reconcile")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<ReconcileHeadWalletResponse>> ReconcileHeadWallet(
+            [FromBody] ReconcileHeadWalletRequest request,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null)
+            {
+                return StatusCode(503, new { message = "Sales entries service is not available." });
+            }
+
+            try
+            {
+                var result = await _salesEntriesService.ReconcileHeadWalletAsync(request, ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
     }
 
     public record ReconciliationSummaryResponse(
