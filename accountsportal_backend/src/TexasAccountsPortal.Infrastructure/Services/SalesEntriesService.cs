@@ -516,6 +516,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             // 2c. Add local-only Accounts Receipts (e.g. Agent receipts created in Accounts Portal, or unsynced Customer receipts)
             foreach (var r in localReceipts)
             {
+                var isSucceededStatus = string.Equals(r.Status, "success", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(r.Status, "approved", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(r.Status, "completed", StringComparison.OrdinalIgnoreCase);
+                if (!isSucceededStatus || string.Equals(r.SyncStatus, "Failed", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 // If synced to Sales Portal, Sales Portal ledger already includes it
                 if (!string.IsNullOrEmpty(r.SalesPortalDocumentNumber) || (r.ClientType == "customer" && r.SyncStatus == "Synced"))
                     continue;

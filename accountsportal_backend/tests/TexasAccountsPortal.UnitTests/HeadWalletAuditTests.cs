@@ -388,5 +388,80 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Contains("POST https://api-sales.texastravels.cloud/api/internal/wallet/heads/528/debit", ex.Message);
             Assert.Contains("Method POST not allowed on proxy", ex.Message);
         }
+
+        [Fact]
+        public async Task GetHeadLedgerAndAudit_ExcludesFailedAccountsReceipts_ForHead8Scenario()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"Head8FailedReceiptDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+            var t0 = new DateTime(2026, 11, 7, 13, 0, 0, DateTimeKind.Utc);
+
+            using (var seedDb = factory.CreateDbContext())
+            {
+                seedDb.AccountsReceipts.AddRange(
+                    new AccountsReceipt
+                    {
+                        Id = 1,
+                        ReceiptNumber = "TXS-ARCPT-20261107153442-559",
+                        DestinationType = "bank",
+                        Amount = 90.000m,
+                        ClientType = "customer",
+                        HeadId = 8,
+                        Status = "failed",
+                        SyncStatus = "Failed",
+                        ReceiptDate = t0.AddDays(-6)
+                    },
+                    new AccountsReceipt
+                    {
+                        Id = 2,
+                        ReceiptNumber = "TXS-ARCPT-20261107160312-785",
+                        DestinationType = "bank",
+                        Amount = 90.000m,
+                        ClientType = "customer",
+                        HeadId = 8,
+                        Status = "failed",
+                        SyncStatus = "Failed",
+                        ReceiptDate = t0
+                    });
+                await seedDb.SaveChangesAsync();
+            }
+
+            var heads = new List<HeadSummaryResponse>
+            {
+                new(8, "RAMJAN", "BAH", "ramjan@example.com", "97330000008", "Bangladeshi", "customer", "active", -10.000m, t0)
+            };
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [8] = new(8, "RAMJAN", "BAH", "ramjan@example.com", "97330000008", "Bangladeshi", "customer", "active", -10.000m, null, t0)
+            };
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [8] = new()
+                {
+                    new(11, "Visa", "Visa Application #7", 50.000m, 0m, 0m, t0.AddMinutes(14), "credit"),
+                    new(12, "Visa", "Visa Application #8", 50.000m, 0m, 0m, t0.AddMinutes(15), "credit"),
+                    new(58, "deposit", "Deposit #TXSRCPT000072", 0m, 90.000m, 0m, t0.AddHours(3), "online")
+                }
+            };
+
+            var service = new SalesEntriesService(
+                factory,
+                new FakeAuditSalesPortalClient(heads, details, ledgers),
+                null!,
+                null!,
+                null!);
+
+            var ledger = await service.GetHeadLedgerAsync(8, null, 1, 50);
+            Assert.Equal(3, ledger.TotalCount);
+            Assert.DoesNotContain(ledger.Items, e => e.Type == "adjustment");
+            Assert.DoesNotContain(ledger.Items, e => e.Description.Contains("TXS-ARCPT-20261107"));
+
+            var audit = await service.GetHeadWalletAuditAsync();
+            Assert.Equal(1, audit.BalancedHeadsCount);
+            Assert.Equal(0, audit.MismatchedHeadsCount);
+            Assert.Empty(audit.Mismatches);
+        }
     }
 }
