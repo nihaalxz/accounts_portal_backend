@@ -137,7 +137,9 @@ namespace TexasAccountsPortal.Contracts.Payroll
         int? LastAccruedMonth,
         int? LastAccruedYear,
         DateTime? LastTransactionAt,
-        string? Designation = null
+        string? Designation = null,
+        decimal PeriodAdvances = 0m,
+        decimal PeriodPaidAmount = 0m
     );
 
     public record StaffWalletsDashboardResponse(
@@ -147,7 +149,9 @@ namespace TexasAccountsPortal.Contracts.Payroll
         int OwedStaffCount,
         int AdvanceStaffCount,
         int SettledStaffCount,
-        List<StaffWalletSummaryResponse> Wallets
+        List<StaffWalletSummaryResponse> Wallets,
+        decimal TotalPeriodAdvances = 0m,
+        int PeriodAdvanceStaffCount = 0
     );
 
     public record StaffWalletTransactionResponse(
@@ -222,7 +226,7 @@ namespace TexasAccountsPortal.Contracts.Payroll
         bool UseLastDayOfMonth,
         int AccrualDayOfMonth,
         int AccrualHourAst,
-        DateTime NextScheduledRunAst,
+        DateTimeOffset NextScheduledRunAst,
         DateTime UpdatedAt
     );
 

@@ -279,6 +279,7 @@ namespace TexasAccountsPortal.UnitTests
             Assert.True(def.AutoAccrualEnabled);
             Assert.True(def.UseLastDayOfMonth);
             Assert.Equal(23, def.AccrualHourAst);
+            Assert.Equal(TimeSpan.FromHours(3), def.NextScheduledRunAst.Offset);
 
             var updated = await service.UpdatePayrollScheduleAsync(
                 new UpdatePayrollScheduleRequest(true, false, 25, 9),
@@ -286,6 +287,8 @@ namespace TexasAccountsPortal.UnitTests
             Assert.False(updated.UseLastDayOfMonth);
             Assert.Equal(25, updated.AccrualDayOfMonth);
             Assert.Equal(9, updated.AccrualHourAst);
+            Assert.Equal(9, updated.NextScheduledRunAst.Hour);
+            Assert.Equal(TimeSpan.FromHours(3), updated.NextScheduledRunAst.Offset);
 
             var profile = await service.CreateSalaryProfileAsync(new CreateSalaryProfileRequest(
                 "Account", 10L, null, 200m, 0m, "BHD", new DateTime(2026, 11, 1), null));
@@ -477,6 +480,60 @@ namespace TexasAccountsPortal.UnitTests
             Assert.NotNull(advancesOnly);
             Assert.Single(advancesOnly!.Transactions);
             Assert.Equal(125m, advancesOnly.Transactions[0].Amount);
+        }
+
+        [Fact]
+        public async Task GetStaffWalletsAsync_TracksOpenCycleAdvancesUntilSettled_ThenResetsToZero()
+        {
+            await using var db = CreateInMemoryContext();
+            var (masterId, _, cashId) = await SeedActorsAndCashAsync(db);
+            var service = CreateService(db);
+
+            var staff = await service.CreateSalaryProfileAsync(new CreateSalaryProfileRequest(
+                PortalType: "Account",
+                PortalUserId: 10L,
+                EmployeeCode: "EMP-10",
+                BasicSalary: 200m,
+                DefaultMonthlyIncentive: 0m,
+                Currency: "BHD",
+                EffectiveFrom: new DateTime(2026, 11, 1),
+                Remarks: null));
+
+            // Pay 100 advance before November accrual -> Wallet = +100, TotalAdvancesPaid = 100, TotalPeriodAdvances = 100
+            await service.CreateSalaryPaymentAsync(new CreateSalaryPaymentRequest(
+                staff.Id, 11, 2026, 100m, 0m, 0m, 0m, 0m,
+                "Cash Account", cashId, null, null, new DateTime(2026, 11, 15), "Paid", "Partial advance", "Advance"),
+                masterId);
+
+            var beforeAccrual = await service.GetStaffWalletsAsync();
+            Assert.Equal(100m, beforeAccrual.TotalAdvancesPaid);
+            Assert.Equal(100m, beforeAccrual.TotalPeriodAdvances);
+            Assert.Equal(1, beforeAccrual.PeriodAdvanceStaffCount);
+
+            // Month-end accrual (-200) -> Wallet = -100 owed, TotalAdvancesPaid = 0, TotalPeriodAdvances stays 100 until settled
+            await service.RunMonthlyAccrualAsync(new RunMonthlyAccrualRequest(11, 2026), masterId);
+
+            var afterAccrual = await service.GetStaffWalletsAsync();
+            Assert.Equal(100m, afterAccrual.TotalOwedToStaff);
+            Assert.Equal(0m, afterAccrual.TotalAdvancesPaid);
+            Assert.Equal(100m, afterAccrual.TotalPeriodAdvances);
+            Assert.Equal(1, afterAccrual.PeriodAdvanceStaffCount);
+            Assert.Equal(100m, afterAccrual.Wallets.Single().PeriodAdvances);
+            Assert.Equal(100m, afterAccrual.Wallets.Single().PeriodPaidAmount);
+
+            // Pay remaining 100 -> Wallet settles to 0, cycle advances/paid reset to 0
+            await service.CreateSalaryPaymentAsync(new CreateSalaryPaymentRequest(
+                staff.Id, 11, 2026, 100m, 0m, 0m, 0m, 0m,
+                "Cash Account", cashId, null, null, new DateTime(2026, 12, 2), "Paid", "Final Nov settlement", "SalaryPayout"),
+                masterId);
+
+            var afterSettlement = await service.GetStaffWalletsAsync();
+            Assert.Equal(0m, afterSettlement.TotalOwedToStaff);
+            Assert.Equal(0m, afterSettlement.TotalAdvancesPaid);
+            Assert.Equal(0m, afterSettlement.TotalPeriodAdvances);
+            Assert.Equal(0, afterSettlement.PeriodAdvanceStaffCount);
+            Assert.Equal(0m, afterSettlement.Wallets.Single().PeriodAdvances);
+            Assert.Equal(0m, afterSettlement.Wallets.Single().PeriodPaidAmount);
         }
 
         private sealed class FixedDocNoGenerator : IDocumentNumberGenerator

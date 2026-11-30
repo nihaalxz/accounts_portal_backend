@@ -969,29 +969,43 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var staffLookup = await GetStaffUserLookupAsync(
                 profiles.Select(p => (p.PortalType.ToLower(), p.PortalUserId)), ct);
 
-            var latestAccruals = await _dbContext.StaffWalletTransactions
-                .AsNoTracking()
-                .Where(t => profileIds.Contains(t.SalaryProfileId) && t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual)
-                .GroupBy(t => t.SalaryProfileId)
-                .Select(g => new
-                {
-                    ProfileId = g.Key,
-                    Latest = g.OrderByDescending(x => x.PayrollYear).ThenByDescending(x => x.PayrollMonth).FirstOrDefault()
-                })
-                .ToDictionaryAsync(x => x.ProfileId, x => x.Latest, ct);
-
-            var latestTxDates = await _dbContext.StaffWalletTransactions
+            var allTxns = await _dbContext.StaffWalletTransactions
                 .AsNoTracking()
                 .Where(t => profileIds.Contains(t.SalaryProfileId))
+                .OrderBy(t => t.CreatedAt)
+                .ThenBy(t => t.Id)
+                .Select(t => new WalletTxnSnapshot(
+                    t.Id,
+                    t.SalaryProfileId,
+                    t.TransactionType,
+                    t.Amount,
+                    t.BalanceAfter,
+                    t.PayrollMonth,
+                    t.PayrollYear,
+                    t.CreatedAt))
+                .ToListAsync(ct);
+
+            var txnsByProfile = allTxns
                 .GroupBy(t => t.SalaryProfileId)
-                .Select(g => new { ProfileId = g.Key, LastAt = g.Max(x => x.CreatedAt) })
-                .ToDictionaryAsync(x => x.ProfileId, x => (DateTime?)x.LastAt, ct);
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             var wallets = profiles.Select(p =>
             {
                 staffLookup.TryGetValue((p.PortalType.ToLower(), p.PortalUserId), out var staffUser);
-                latestAccruals.TryGetValue(p.Id, out var lastAccrual);
-                latestTxDates.TryGetValue(p.Id, out var lastTxAt);
+                txnsByProfile.TryGetValue(p.Id, out var profileTxns);
+
+                var lastAccrual = profileTxns?
+                    .Where(t => t.TransactionType == StaffWalletTransactionTypes.MonthlyAccrual)
+                    .OrderByDescending(t => t.PayrollYear ?? 0)
+                    .ThenByDescending(t => t.PayrollMonth ?? 0)
+                    .ThenByDescending(t => t.Id)
+                    .FirstOrDefault();
+
+                var lastTxAt = profileTxns is { Count: > 0 }
+                    ? profileTxns[^1].CreatedAt
+                    : (DateTime?)null;
+
+                var (periodAdvances, periodPaid) = ComputeOpenCyclePayments(p.Wallet, profileTxns, lastAccrual);
 
                 return new StaffWalletSummaryResponse(
                     p.Id,
@@ -1010,12 +1024,16 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     lastAccrual?.PayrollMonth,
                     lastAccrual?.PayrollYear,
                     lastTxAt,
-                    p.Designation);
+                    p.Designation,
+                    periodAdvances,
+                    periodPaid);
             }).ToList();
 
             var totalOwed = wallets.Where(w => w.Wallet < 0m).Sum(w => Math.Abs(w.Wallet));
             var totalAdvances = wallets.Where(w => w.Wallet > 0m).Sum(w => w.Wallet);
             var netBalance = wallets.Sum(w => w.Wallet);
+            var totalPeriodAdvances = wallets.Sum(w => w.PeriodAdvances);
+            var periodAdvanceStaffCount = wallets.Count(w => w.PeriodAdvances > 0m);
 
             return new StaffWalletsDashboardResponse(
                 totalOwed,
@@ -1024,7 +1042,105 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 wallets.Count(w => w.Wallet < 0m),
                 wallets.Count(w => w.Wallet > 0m),
                 wallets.Count(w => w.Wallet == 0m),
-                wallets);
+                wallets,
+                totalPeriodAdvances,
+                periodAdvanceStaffCount);
+        }
+
+        private sealed record WalletTxnSnapshot(
+            long Id,
+            long SalaryProfileId,
+            string TransactionType,
+            decimal Amount,
+            decimal BalanceAfter,
+            int? PayrollMonth,
+            int? PayrollYear,
+            DateTime CreatedAt);
+
+        /// <summary>
+        /// Calculates advances and total payouts/deductions in the staff member's current unsettled payroll cycle.
+        /// Resets automatically to zero once the wallet settles back to 0.000.
+        /// </summary>
+        private static (decimal PeriodAdvances, decimal PeriodPaidAmount) ComputeOpenCyclePayments(
+            decimal currentWallet,
+            List<WalletTxnSnapshot>? txns,
+            WalletTxnSnapshot? lastAccrual)
+        {
+            if (currentWallet == 0m || txns == null || txns.Count == 0)
+            {
+                return (0m, 0m);
+            }
+
+            // Start after the most recent zeroed/settled point in the ledger
+            int lastZeroIdx = -1;
+            for (int i = txns.Count - 1; i >= 0; i--)
+            {
+                if (txns[i].BalanceAfter == 0m)
+                {
+                    lastZeroIdx = i;
+                    break;
+                }
+            }
+
+            int startIdx = lastZeroIdx + 1;
+            if (startIdx >= txns.Count)
+            {
+                return (0m, 0m);
+            }
+
+            decimal periodAdvances = 0m;
+            decimal periodPaid = 0m;
+
+            for (int i = startIdx; i < txns.Count; i++)
+            {
+                var t = txns[i];
+                if (t.Amount <= 0m)
+                {
+                    continue;
+                }
+
+                bool isCycleOutflow =
+                    t.TransactionType == StaffWalletTransactionTypes.Advance ||
+                    t.TransactionType == StaffWalletTransactionTypes.SalaryPayout ||
+                    t.TransactionType == StaffWalletTransactionTypes.ExtraIncentivePayout ||
+                    t.TransactionType == StaffWalletTransactionTypes.Deduction;
+
+                if (!isCycleOutflow)
+                {
+                    continue;
+                }
+
+                if (lastAccrual != null)
+                {
+                    if (currentWallet > 0m)
+                    {
+                        // Still ahead of future accruals: only include entries recorded after the last accrual
+                        if (t.Id <= lastAccrual.Id && t.CreatedAt <= lastAccrual.CreatedAt)
+                        {
+                            continue;
+                        }
+                    }
+                    else if (lastAccrual.PayrollYear.HasValue && lastAccrual.PayrollMonth.HasValue &&
+                             t.PayrollYear.HasValue && t.PayrollMonth.HasValue)
+                    {
+                        // Owed balance: only include entries from the latest accrued payroll period onward
+                        int accrualYm = lastAccrual.PayrollYear.Value * 100 + lastAccrual.PayrollMonth.Value;
+                        int txYm = t.PayrollYear.Value * 100 + t.PayrollMonth.Value;
+                        if (txYm < accrualYm)
+                        {
+                            continue;
+                        }
+                    }
+                }
+
+                periodPaid += t.Amount;
+                if (t.TransactionType == StaffWalletTransactionTypes.Advance)
+                {
+                    periodAdvances += t.Amount;
+                }
+            }
+
+            return (periodAdvances, periodPaid);
         }
 
         public async Task<StaffWalletStatementResponse?> GetStaffWalletStatementAsync(
@@ -1360,12 +1476,16 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ? thisMonthTrigger
                 : ComputeScheduledTriggerAst(nextMonth.Year, nextMonth.Month, setting.UseLastDayOfMonth, setting.AccrualDayOfMonth, setting.AccrualHourAst);
 
+            var nextRunAstOffset = new DateTimeOffset(
+                DateTime.SpecifyKind(nextRunAst, DateTimeKind.Unspecified),
+                Domain.Common.BahrainTime.TimeZone.GetUtcOffset(nextRunAst));
+
             return new PayrollScheduleResponse(
                 setting.AutoAccrualEnabled,
                 setting.UseLastDayOfMonth,
                 setting.AccrualDayOfMonth,
                 setting.AccrualHourAst,
-                nextRunAst,
+                nextRunAstOffset,
                 setting.UpdatedAt);
         }
 
