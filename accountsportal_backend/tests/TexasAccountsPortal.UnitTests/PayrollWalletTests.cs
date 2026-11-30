@@ -403,6 +403,82 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Single(model.Table.Rows);
         }
 
+        [Fact]
+        public async Task GetStaffWalletStatementAsync_ForSalesPortalStaff_ReturnsStatementAndAppliesFilters()
+        {
+            await using var db = CreateInMemoryContext();
+            var (masterId, _, _) = await SeedActorsAndCashAsync(db);
+            var service = CreateService(db);
+
+            var salesProfile = new StaffSalaryProfile
+            {
+                PortalType = "Sales",
+                PortalUserId = 42L,
+                EmployeeName = "Amina Sales",
+                EmployeeEmail = "amina.sales@texas.com",
+                EmployeeCode = "SAL-42",
+                Designation = "Senior Sales Executive",
+                BasicSalary = 350m,
+                DefaultMonthlyIncentive = 50m,
+                Currency = "BHD",
+                EffectiveFrom = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+                Status = "Active",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            salesProfile.DebitWallet(400m);
+            salesProfile.CreditWallet(125m);
+            db.StaffSalaryProfiles.Add(salesProfile);
+            await db.SaveChangesAsync();
+
+            db.StaffWalletTransactions.AddRange(
+                new StaffWalletTransaction
+                {
+                    SalaryProfileId = salesProfile.Id,
+                    TransactionType = StaffWalletTransactionTypes.MonthlyAccrual,
+                    Amount = -400m,
+                    BalanceBefore = 0m,
+                    BalanceAfter = -400m,
+                    PayrollMonth = 11,
+                    PayrollYear = 2026,
+                    Description = "November 2026 monthly salary + fixed incentive accrual",
+                    CreatedBy = masterId,
+                    CreatedAt = new DateTime(2026, 11, 25, 10, 0, 0, DateTimeKind.Utc)
+                },
+                new StaffWalletTransaction
+                {
+                    SalaryProfileId = salesProfile.Id,
+                    TransactionType = StaffWalletTransactionTypes.Advance,
+                    Amount = 125m,
+                    BalanceBefore = -400m,
+                    BalanceAfter = -275m,
+                    PayrollMonth = 11,
+                    PayrollYear = 2026,
+                    Description = "Mid-month salary advance",
+                    Remarks = "Cash advance",
+                    CreatedBy = masterId,
+                    CreatedAt = new DateTime(2026, 11, 26, 10, 0, 0, DateTimeKind.Utc)
+                });
+            await db.SaveChangesAsync();
+
+            var fullStatement = await service.GetStaffWalletStatementAsync(salesProfile.Id);
+            Assert.NotNull(fullStatement);
+            Assert.Equal("Sales", fullStatement!.Profile.PortalType);
+            Assert.Equal(42L, fullStatement.Profile.PortalUserId);
+            Assert.Equal(-275m, fullStatement.Profile.Wallet);
+            Assert.Equal("Owed", fullStatement.Profile.WalletStatus);
+            Assert.Equal(2, fullStatement.Transactions.Count);
+
+            var advancesOnly = await service.GetStaffWalletStatementAsync(
+                salesProfile.Id,
+                month: 11,
+                year: 2026,
+                transactionType: StaffWalletTransactionTypes.Advance);
+            Assert.NotNull(advancesOnly);
+            Assert.Single(advancesOnly!.Transactions);
+            Assert.Equal(125m, advancesOnly.Transactions[0].Amount);
+        }
+
         private sealed class FixedDocNoGenerator : IDocumentNumberGenerator
         {
             private int _seq = 1000;

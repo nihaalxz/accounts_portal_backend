@@ -2,7 +2,9 @@ using TexasAccountsPortal.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Transactions;
@@ -17,12 +19,18 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly IFinancialPostingService _postingService;
         private readonly IAccountsDbContext _dbContext;
         private readonly ISalesPortalClient _salesPortalClient;
+        private readonly IPayrollService? _payrollService;
 
-        public PublicApiController(IFinancialPostingService postingService, IAccountsDbContext dbContext, ISalesPortalClient salesPortalClient)
+        public PublicApiController(
+            IFinancialPostingService postingService,
+            IAccountsDbContext dbContext,
+            ISalesPortalClient salesPortalClient,
+            IPayrollService? payrollService = null)
         {
             _postingService = postingService;
             _dbContext = dbContext;
             _salesPortalClient = salesPortalClient;
+            _payrollService = payrollService;
         }
 
         [HttpGet("agents/{id:long}")]
@@ -920,6 +928,51 @@ namespace TexasAccountsPortal.Api.Controllers
             }
 
             return Ok(new { AccountantName = (string?)null });
+        }
+
+        [HttpGet("payroll/staff-wallet")]
+        public async Task<IActionResult> GetStaffSalaryWallet(
+            [FromQuery] string portalType = "Sales",
+            [FromQuery] long? portalUserId = null,
+            [FromQuery] string? email = null,
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null,
+            [FromQuery] string? type = null,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null)
+                return StatusCode(503, new { Message = "Payroll service is not available." });
+
+            var normalizedPortal = (portalType ?? "Sales").Trim().ToLowerInvariant();
+            var candidates = await _dbContext.StaffSalaryProfiles
+                .AsNoTracking()
+                .Where(p => p.PortalType.ToLower() == normalizedPortal)
+                .ToListAsync(ct);
+
+            var cleanEmail = email?.Trim();
+            var profile = candidates
+                .Where(p => portalUserId.HasValue && portalUserId.Value > 0 && p.PortalUserId == portalUserId.Value)
+                .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => p.Id)
+                .FirstOrDefault();
+
+            if (profile == null && !string.IsNullOrWhiteSpace(cleanEmail))
+            {
+                profile = candidates
+                    .Where(p => string.Equals(p.EmployeeEmail?.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(p => p.Id)
+                    .FirstOrDefault();
+            }
+
+            if (profile == null)
+                return NotFound(new { Message = "No salary profile found." });
+
+            var statement = await _payrollService.GetStaffWalletStatementAsync(profile.Id, month, year, type, ct);
+            if (statement == null)
+                return NotFound(new { Message = "No salary profile found." });
+
+            return Ok(statement);
         }
 
         private string GetIdempotencyKey()
