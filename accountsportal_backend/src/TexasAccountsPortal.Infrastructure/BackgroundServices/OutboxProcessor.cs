@@ -98,6 +98,7 @@ namespace TexasAccountsPortal.Infrastructure.BackgroundServices
                             payload.HeadId,
                             payload.Amount,
                             payload.Reason,
+                            message.Id.ToString(),
                             cancellationToken
                         );
                     }
@@ -111,6 +112,7 @@ namespace TexasAccountsPortal.Infrastructure.BackgroundServices
                             payload.HeadId,
                             payload.Amount,
                             payload.Reason,
+                            message.Id.ToString(),
                             cancellationToken
                         );
                     }
@@ -132,14 +134,27 @@ namespace TexasAccountsPortal.Infrastructure.BackgroundServices
                     else
                     {
                         message.Status = "pending";
-                        // Exponential backoff: 10s, 20s, 40s, 80s...
-                        message.AvailableAt = DateTime.UtcNow.AddSeconds(Math.Pow(2, message.AttemptCount) * 10);
+                        message.AvailableAt = DateTime.UtcNow.Add(ComputeRetryDelay(message.AttemptCount));
                     }
                 }
 
                 await dbContext.SaveChangesAsync(cancellationToken);
             }
         }
+
+        /// <summary>
+        /// Computes staged backoff: fast retries for transient glitches (20s, 40s, 80s),
+        /// then slower intervals (5m, 15m, 30m+) so deployments and brief outages self-heal.
+        /// </summary>
+        public static TimeSpan ComputeRetryDelay(int attemptCount) => attemptCount switch
+        {
+            <= 1 => TimeSpan.FromSeconds(20),
+            2 => TimeSpan.FromSeconds(40),
+            3 => TimeSpan.FromSeconds(80),
+            4 => TimeSpan.FromMinutes(5),
+            5 => TimeSpan.FromMinutes(15),
+            _ => TimeSpan.FromMinutes(30)
+        };
 
         private class SupplierCostSyncPayload
         {

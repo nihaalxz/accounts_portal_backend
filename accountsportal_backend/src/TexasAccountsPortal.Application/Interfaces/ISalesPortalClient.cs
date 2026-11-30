@@ -11,7 +11,11 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task SyncSupplierCostAsync(string referenceType, string referenceId, decimal netCost, decimal salesReturns, CancellationToken cancellationToken);
         Task SyncGovtFeeUpdateAsync(string serviceType, string externalReference, long paymentId, decimal amount, long? supplierId, string? supplierName, string? referenceNumber, string? description, string? status = "verified", string? salesFeeRowKey = null, CancellationToken cancellationToken = default);
         Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken);
+        Task CreditHeadWalletAsync(long headId, decimal amount, string reason, string? idempotencyKey, CancellationToken cancellationToken)
+            => CreditHeadWalletAsync(headId, amount, reason, cancellationToken);
         Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken);
+        Task DebitHeadWalletAsync(long headId, decimal amount, string reason, string? idempotencyKey, CancellationToken cancellationToken)
+            => DebitHeadWalletAsync(headId, amount, reason, cancellationToken);
         Task<decimal> GetServiceSaleAmountAsync(string serviceType, string serviceId, CancellationToken cancellationToken);
 
         // BFF Query Extensions

@@ -65,35 +65,54 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return Task.CompletedTask;
         }
 
-        public async Task CreditHeadWalletAsync(
+        public Task CreditHeadWalletAsync(
             long headId,
             decimal amount,
             string reason,
             CancellationToken cancellationToken)
-        {
-            var payload = new
-            {
-                amount = amount,
-                description = reason
-            };
+            => CreditHeadWalletAsync(headId, amount, reason, null, cancellationToken);
 
-            var response = await _httpClient.PostAsJsonAsync($"api/internal/wallet/heads/{headId}/credit", payload, cancellationToken);
-            await EnsureSuccessWithDetailAsync(response, cancellationToken);
-        }
+        public Task CreditHeadWalletAsync(
+            long headId,
+            decimal amount,
+            string reason,
+            string? idempotencyKey,
+            CancellationToken cancellationToken)
+            => SendWalletTransferAsync($"api/internal/wallet/heads/{headId}/credit", amount, reason, idempotencyKey, cancellationToken);
 
-        public async Task DebitHeadWalletAsync(
+        public Task DebitHeadWalletAsync(
             long headId,
             decimal amount,
             string reason,
             CancellationToken cancellationToken)
+            => DebitHeadWalletAsync(headId, amount, reason, null, cancellationToken);
+
+        public Task DebitHeadWalletAsync(
+            long headId,
+            decimal amount,
+            string reason,
+            string? idempotencyKey,
+            CancellationToken cancellationToken)
+            => SendWalletTransferAsync($"api/internal/wallet/heads/{headId}/debit", amount, reason, idempotencyKey, cancellationToken);
+
+        private async Task SendWalletTransferAsync(
+            string relativePath,
+            decimal amount,
+            string reason,
+            string? idempotencyKey,
+            CancellationToken cancellationToken)
         {
-            var payload = new
+            using var request = new HttpRequestMessage(HttpMethod.Post, relativePath)
             {
-                amount = amount,
-                description = reason
+                Content = JsonContent.Create(new { amount = amount, description = reason })
             };
 
-            var response = await _httpClient.PostAsJsonAsync($"api/internal/wallet/heads/{headId}/debit", payload, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(idempotencyKey))
+            {
+                request.Headers.TryAddWithoutValidation("X-Idempotency-Key", idempotencyKey.Trim());
+            }
+
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
             await EnsureSuccessWithDetailAsync(response, cancellationToken);
         }
 

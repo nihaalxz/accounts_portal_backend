@@ -2878,11 +2878,11 @@ WHERE 1=1
 
                     if (string.Equals(msg.MessageType, "DebitHeadWallet", StringComparison.Ordinal))
                     {
-                        await _salesPortalClient.DebitHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, ct);
+                        await _salesPortalClient.DebitHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, msg.Id.ToString(), ct);
                     }
                     else
                     {
-                        await _salesPortalClient.CreditHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, ct);
+                        await _salesPortalClient.CreditHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, msg.Id.ToString(), ct);
                     }
 
                     msg.Status = "processed";

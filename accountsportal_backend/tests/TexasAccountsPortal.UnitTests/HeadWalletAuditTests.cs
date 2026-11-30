@@ -15,6 +15,7 @@ using TexasAccountsPortal.Contracts.SalesEntries;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Infrastructure.Data;
+using TexasAccountsPortal.Infrastructure.BackgroundServices;
 using TexasAccountsPortal.Infrastructure.Options;
 using TexasAccountsPortal.Infrastructure.Services;
 using Xunit;
@@ -527,6 +528,55 @@ namespace TexasAccountsPortal.UnitTests
             Assert.True(second.AlreadyBalanced);
             Assert.Equal("None", second.Action);
             Assert.Single(debits);
+        }
+
+        [Fact]
+        public void OutboxProcessor_ComputeRetryDelay_FollowsStagedScheduleAndDefaults15Retries()
+        {
+            var opts = new OutboxOptions();
+            Assert.Equal(15, opts.MaxRetryCount);
+
+            Assert.Equal(TimeSpan.FromSeconds(20), OutboxProcessor.ComputeRetryDelay(1));
+            Assert.Equal(TimeSpan.FromSeconds(40), OutboxProcessor.ComputeRetryDelay(2));
+            Assert.Equal(TimeSpan.FromSeconds(80), OutboxProcessor.ComputeRetryDelay(3));
+            Assert.Equal(TimeSpan.FromMinutes(5), OutboxProcessor.ComputeRetryDelay(4));
+            Assert.Equal(TimeSpan.FromMinutes(15), OutboxProcessor.ComputeRetryDelay(5));
+            Assert.Equal(TimeSpan.FromMinutes(30), OutboxProcessor.ComputeRetryDelay(6));
+            Assert.Equal(TimeSpan.FromMinutes(30), OutboxProcessor.ComputeRetryDelay(14));
+        }
+
+        [Fact]
+        public async Task SalesPortalClient_CreditAndDebit_SendXIdempotencyKeyHeaderWhenProvided()
+        {
+            var captured = new List<(string Path, string? IdempotencyKey)>();
+            var handler = new StubHttpMessageHandler(req =>
+            {
+                string? key = req.Headers.TryGetValues("X-Idempotency-Key", out var vals)
+                    ? vals.FirstOrDefault()
+                    : null;
+                captured.Add((req.RequestUri?.AbsolutePath ?? "", key));
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = req,
+                    Content = new StringContent("{\"success\":true,\"walletBalance\":0}")
+                };
+            });
+
+            using var httpClient = new HttpClient(handler);
+            var client = new SalesPortalClient(
+                httpClient,
+                Options.Create(new SalesPortalOptions { BaseUrl = "https://api-sales.texastravels.cloud", ApiKey = "test" }),
+                NullLogger<SalesPortalClient>.Instance);
+
+            var outboxId = Guid.NewGuid().ToString();
+            await client.DebitHeadWalletAsync(528, 46.000m, "Debit test", outboxId, CancellationToken.None);
+            await client.CreditHeadWalletAsync(528, 10.000m, "Credit test", outboxId, CancellationToken.None);
+            await client.DebitHeadWalletAsync(528, 5.000m, "No-key debit", CancellationToken.None);
+
+            Assert.Equal(3, captured.Count);
+            Assert.Equal(("/api/internal/wallet/heads/528/debit", outboxId), captured[0]);
+            Assert.Equal(("/api/internal/wallet/heads/528/credit", outboxId), captured[1]);
+            Assert.Equal(("/api/internal/wallet/heads/528/debit", (string?)null), captured[2]);
         }
     }
 }
