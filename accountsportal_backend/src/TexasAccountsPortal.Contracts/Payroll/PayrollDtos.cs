@@ -151,7 +151,9 @@ namespace TexasAccountsPortal.Contracts.Payroll
         int SettledStaffCount,
         List<StaffWalletSummaryResponse> Wallets,
         decimal TotalPeriodAdvances = 0m,
-        int PeriodAdvanceStaffCount = 0
+        int PeriodAdvanceStaffCount = 0,
+        decimal TotalPeriodPaidAmount = 0m,
+        int PeriodPaidStaffCount = 0
     );
 
     public record StaffWalletTransactionResponse(

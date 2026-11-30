@@ -1034,6 +1034,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var netBalance = wallets.Sum(w => w.Wallet);
             var totalPeriodAdvances = wallets.Sum(w => w.PeriodAdvances);
             var periodAdvanceStaffCount = wallets.Count(w => w.PeriodAdvances > 0m);
+            var totalPeriodPaidAmount = wallets.Sum(w => w.PeriodPaidAmount);
+            var periodPaidStaffCount = wallets.Count(w => w.PeriodPaidAmount > 0m);
 
             return new StaffWalletsDashboardResponse(
                 totalOwed,
@@ -1044,7 +1046,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 wallets.Count(w => w.Wallet == 0m),
                 wallets,
                 totalPeriodAdvances,
-                periodAdvanceStaffCount);
+                periodAdvanceStaffCount,
+                totalPeriodPaidAmount,
+                periodPaidStaffCount);
         }
 
         private sealed record WalletTxnSnapshot(

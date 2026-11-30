@@ -518,6 +518,8 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(0m, afterAccrual.TotalAdvancesPaid);
             Assert.Equal(100m, afterAccrual.TotalPeriodAdvances);
             Assert.Equal(1, afterAccrual.PeriodAdvanceStaffCount);
+            Assert.Equal(100m, afterAccrual.TotalPeriodPaidAmount);
+            Assert.Equal(1, afterAccrual.PeriodPaidStaffCount);
             Assert.Equal(100m, afterAccrual.Wallets.Single().PeriodAdvances);
             Assert.Equal(100m, afterAccrual.Wallets.Single().PeriodPaidAmount);
 
@@ -532,6 +534,8 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(0m, afterSettlement.TotalAdvancesPaid);
             Assert.Equal(0m, afterSettlement.TotalPeriodAdvances);
             Assert.Equal(0, afterSettlement.PeriodAdvanceStaffCount);
+            Assert.Equal(0m, afterSettlement.TotalPeriodPaidAmount);
+            Assert.Equal(0, afterSettlement.PeriodPaidStaffCount);
             Assert.Equal(0m, afterSettlement.Wallets.Single().PeriodAdvances);
             Assert.Equal(0m, afterSettlement.Wallets.Single().PeriodPaidAmount);
         }
