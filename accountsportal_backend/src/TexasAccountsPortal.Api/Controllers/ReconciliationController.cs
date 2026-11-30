@@ -310,6 +310,21 @@ namespace TexasAccountsPortal.Api.Controllers
 
             return Ok(report);
         }
+
+        [HttpPost("outbox/retry")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<RetryHeadWalletOutboxResponse>> RetryHeadWalletOutbox(
+            [FromBody] RetryHeadWalletOutboxRequest? request = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null)
+            {
+                return StatusCode(503, new { message = "Sales entries service is not available." });
+            }
+
+            var result = await _salesEntriesService.RetryHeadWalletOutboxAsync(request, ct);
+            return Ok(result);
+        }
     }
 
     public record ReconciliationSummaryResponse(

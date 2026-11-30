@@ -66,6 +66,7 @@ namespace TexasAccountsPortal.UnitTests
         public Task<bool> AddProfitAdjustmentAsync(SalesmanProfitAdjustmentRequest request, long currentUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IEnumerable<SalesmanProfitAdjustmentHistoryResponse>> GetProfitAdjustmentsAsync(long? salesmanId = null, string? bookingType = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => Task.FromResult<IEnumerable<SalesmanProfitAdjustmentHistoryResponse>>(new List<SalesmanProfitAdjustmentHistoryResponse>());
         public Task<TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditReportResponse> GetHeadWalletAuditAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResponse> RetryHeadWalletOutboxAsync(TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxRequest? request = null, CancellationToken ct = default) => throw new NotImplementedException();
     }
 
     public class AccountReportDocumentBuilderTests

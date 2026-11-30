@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Disputes;
 using TexasAccountsPortal.Contracts.Reporting;
@@ -11,6 +15,7 @@ using TexasAccountsPortal.Contracts.SalesEntries;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Infrastructure.Data;
+using TexasAccountsPortal.Infrastructure.Options;
 using TexasAccountsPortal.Infrastructure.Services;
 using Xunit;
 
@@ -67,8 +72,14 @@ namespace TexasAccountsPortal.UnitTests
 
             public Task SyncSupplierCostAsync(string referenceType, string referenceId, decimal netCost, decimal salesReturns, CancellationToken cancellationToken) => throw new NotImplementedException();
             public Task SyncGovtFeeUpdateAsync(string serviceType, string externalReference, long paymentId, decimal amount, long? supplierId, string? supplierName, string? referenceNumber, string? description, string? status = "verified", string? salesFeeRowKey = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-            public Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken) => throw new NotImplementedException();
-            public Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Func<long, decimal, string, CancellationToken, Task>? OnCreditHeadWallet { get; set; }
+            public Func<long, decimal, string, CancellationToken, Task>? OnDebitHeadWallet { get; set; }
+
+            public Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+                => OnCreditHeadWallet != null ? OnCreditHeadWallet(headId, amount, reason, cancellationToken) : Task.CompletedTask;
+
+            public Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+                => OnDebitHeadWallet != null ? OnDebitHeadWallet(headId, amount, reason, cancellationToken) : Task.CompletedTask;
             public Task<decimal> GetServiceSaleAmountAsync(string serviceType, string serviceId, CancellationToken cancellationToken) => throw new NotImplementedException();
             public Task<DashboardSummaryResponse> GetDashboardSummaryAsync(CancellationToken ct) => throw new NotImplementedException();
             public Task<PagedResponse<FlightBookingSummaryResponse>> GetFlightBookingsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
@@ -248,6 +259,134 @@ namespace TexasAccountsPortal.UnitTests
             var csvText = SalesEntriesService.BuildHeadWalletAuditCsv(report);
             Assert.Contains("HeadId,Name,HeadType,LiveWallet,RealLedgerNet,AdjustmentDiff", csvText);
             Assert.Contains("528,EDWIN JOSE,customer,46.000,0.000,46.000", csvText);
+        }
+
+        [Fact]
+        public async Task RetryHeadWalletOutboxAsync_ProcessesFailedRowsAndPreservesFailures()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"RetryOutboxDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+
+            var id528 = Guid.NewGuid();
+            var id520 = Guid.NewGuid();
+            var idProcessed = Guid.NewGuid();
+
+            using (var seedDb = factory.CreateDbContext())
+            {
+                seedDb.OutboxMessages.AddRange(
+                    new OutboxMessage
+                    {
+                        Id = id528,
+                        MessageType = "DebitHeadWallet",
+                        AggregateType = "Head",
+                        AggregateId = "528",
+                        Payload = "{\"HeadId\":528,\"Amount\":46.000,\"Reason\":\"Withdrawal from Customer balance for EDWIN JOSE\"}",
+                        Status = "failed",
+                        AttemptCount = 5,
+                        LastError = "405"
+                    },
+                    new OutboxMessage
+                    {
+                        Id = id520,
+                        MessageType = "DebitHeadWallet",
+                        AggregateType = "Head",
+                        AggregateId = "520",
+                        Payload = "{\"HeadId\":520,\"Amount\":126.000,\"Reason\":\"Withdrawal from Customer balance for JITHINRAJ\"}",
+                        Status = "failed",
+                        AttemptCount = 5,
+                        LastError = "405"
+                    },
+                    new OutboxMessage
+                    {
+                        Id = idProcessed,
+                        MessageType = "DebitHeadWallet",
+                        AggregateType = "Head",
+                        AggregateId = "100",
+                        Payload = "{\"HeadId\":100,\"Amount\":10.000,\"Reason\":\"Already done\"}",
+                        Status = "processed",
+                        AttemptCount = 1,
+                        ProcessedAt = DateTime.UtcNow.AddDays(-1)
+                    });
+                await seedDb.SaveChangesAsync();
+            }
+
+            var calls = new List<(long HeadId, decimal Amount)>();
+            var fakeClient = new FakeAuditSalesPortalClient(
+                new List<HeadSummaryResponse>(),
+                new Dictionary<long, HeadDetailResponse>(),
+                new Dictionary<long, List<HeadLedgerEntryResponse>>())
+            {
+                OnDebitHeadWallet = (headId, amount, _, _) =>
+                {
+                    if (headId == 520)
+                    {
+                        throw new HttpRequestException("HTTP 405 (MethodNotAllowed) on POST https://api-sales.texastravels.cloud/api/internal/wallet/heads/520/debit");
+                    }
+                    calls.Add((headId, amount));
+                    return Task.CompletedTask;
+                }
+            };
+
+            var service = new SalesEntriesService(factory, fakeClient, null!, null!, null!);
+
+            var response = await service.RetryHeadWalletOutboxAsync(
+                new RetryHeadWalletOutboxRequest(new List<Guid> { id528, id520, idProcessed }));
+
+            Assert.Equal(2, response.AttemptedCount);
+            Assert.Equal(1, response.SucceededCount);
+            Assert.Equal(1, response.FailedCount);
+            Assert.Single(calls);
+            Assert.Equal((528L, 46.000m), calls[0]);
+
+            using var verifyDb = factory.CreateDbContext();
+            var row528 = await verifyDb.OutboxMessages.SingleAsync(m => m.Id == id528);
+            Assert.Equal("processed", row528.Status);
+            Assert.Null(row528.LastError);
+            Assert.NotNull(row528.ProcessedAt);
+            Assert.Equal(6, row528.AttemptCount);
+
+            var row520 = await verifyDb.OutboxMessages.SingleAsync(m => m.Id == id520);
+            Assert.Equal("failed", row520.Status);
+            Assert.Contains("405", row520.LastError);
+            Assert.Equal(6, row520.AttemptCount);
+        }
+
+        private sealed class StubHttpMessageHandler : HttpMessageHandler
+        {
+            private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+
+            public StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+            {
+                _responder = responder;
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                => Task.FromResult(_responder(request));
+        }
+
+        [Fact]
+        public async Task SalesPortalClient_DebitHeadWalletAsync_IncludesHttpMethodUriAndBodyOnError()
+        {
+            var handler = new StubHttpMessageHandler(req => new HttpResponseMessage(HttpStatusCode.MethodNotAllowed)
+            {
+                RequestMessage = req,
+                Content = new StringContent("Method POST not allowed on proxy")
+            });
+
+            using var httpClient = new HttpClient(handler);
+            var client = new SalesPortalClient(
+                httpClient,
+                Options.Create(new SalesPortalOptions { BaseUrl = "https://api-sales.texastravels.cloud", ApiKey = "test" }),
+                NullLogger<SalesPortalClient>.Instance);
+
+            var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.DebitHeadWalletAsync(528, 46.000m, "Repair test", CancellationToken.None));
+
+            Assert.Contains("HTTP 405", ex.Message);
+            Assert.Contains("POST https://api-sales.texastravels.cloud/api/internal/wallet/heads/528/debit", ex.Message);
+            Assert.Contains("Method POST not allowed on proxy", ex.Message);
         }
     }
 }

@@ -183,4 +183,27 @@ namespace TexasAccountsPortal.Contracts.Reporting
         DateTime OccurredAtUtc,
         DateTime? LastAttemptAtUtc
     );
+
+    public record RetryHeadWalletOutboxRequest(
+        List<Guid>? OutboxIds = null,
+        bool IncludePending = false
+    );
+
+    public record RetryHeadWalletOutboxResponse(
+        int AttemptedCount,
+        int SucceededCount,
+        int FailedCount,
+        List<RetryHeadWalletOutboxResultItem> Results
+    );
+
+    public record RetryHeadWalletOutboxResultItem(
+        Guid OutboxId,
+        string MessageType,
+        long? HeadId,
+        decimal? Amount,
+        string PreviousStatus,
+        string NewStatus,
+        bool Succeeded,
+        string? Error
+    );
 }

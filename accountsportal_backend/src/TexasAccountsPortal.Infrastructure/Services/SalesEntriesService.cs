@@ -2826,6 +2826,103 @@ WHERE 1=1
             );
         }
 
+        public async Task<TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResponse> RetryHeadWalletOutboxAsync(
+            TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxRequest? request = null,
+            CancellationToken ct = default)
+        {
+            await using var dbContext = await _dbContextFactory.CreateDbContextAsync(ct);
+
+            var query = dbContext.OutboxMessages
+                .Where(m => m.MessageType == "CreditHeadWallet" || m.MessageType == "DebitHeadWallet");
+
+            var requestedIds = request?.OutboxIds?.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (requestedIds != null && requestedIds.Count > 0)
+            {
+                query = query.Where(m => requestedIds.Contains(m.Id) && m.Status != "processed");
+            }
+            else if (request?.IncludePending == true)
+            {
+                query = query.Where(m => m.Status == "failed" || m.Status == "pending");
+            }
+            else
+            {
+                query = query.Where(m => m.Status == "failed");
+            }
+
+            var messages = await query.OrderBy(m => m.OccurredAt).ToListAsync(ct);
+            var results = new List<TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResultItem>(messages.Count);
+
+            foreach (var msg in messages)
+            {
+                var previousStatus = msg.Status;
+                var parsed = ParseHeadWalletOutboxMessage(msg);
+                msg.AttemptCount += 1;
+                msg.LastAttemptAt = DateTime.UtcNow;
+
+                try
+                {
+                    if (!parsed.HeadId.HasValue || parsed.HeadId.Value <= 0 || !parsed.Amount.HasValue || parsed.Amount.Value <= 0)
+                    {
+                        throw new InvalidOperationException("Outbox payload is missing valid HeadId or positive Amount.");
+                    }
+
+                    var reason = string.IsNullOrWhiteSpace(parsed.Reason)
+                        ? $"Manual outbox retry ({msg.Id})"
+                        : parsed.Reason;
+
+                    if (string.Equals(msg.MessageType, "DebitHeadWallet", StringComparison.Ordinal))
+                    {
+                        await _salesPortalClient.DebitHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, ct);
+                    }
+                    else
+                    {
+                        await _salesPortalClient.CreditHeadWalletAsync(parsed.HeadId.Value, parsed.Amount.Value, reason, ct);
+                    }
+
+                    msg.Status = "processed";
+                    msg.ProcessedAt = DateTime.UtcNow;
+                    msg.LastError = null;
+                    await dbContext.SaveChangesAsync(ct);
+
+                    results.Add(new TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResultItem(
+                        OutboxId: msg.Id,
+                        MessageType: msg.MessageType,
+                        HeadId: parsed.HeadId,
+                        Amount: parsed.Amount,
+                        PreviousStatus: previousStatus,
+                        NewStatus: msg.Status,
+                        Succeeded: true,
+                        Error: null
+                    ));
+                }
+                catch (Exception ex)
+                {
+                    msg.Status = "failed";
+                    msg.LastError = ex.Message;
+                    await dbContext.SaveChangesAsync(ct);
+
+                    results.Add(new TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResultItem(
+                        OutboxId: msg.Id,
+                        MessageType: msg.MessageType,
+                        HeadId: parsed.HeadId,
+                        Amount: parsed.Amount,
+                        PreviousStatus: previousStatus,
+                        NewStatus: msg.Status,
+                        Succeeded: false,
+                        Error: ex.Message
+                    ));
+                }
+            }
+
+            var succeeded = results.Count(r => r.Succeeded);
+            return new TexasAccountsPortal.Contracts.Reporting.RetryHeadWalletOutboxResponse(
+                AttemptedCount: results.Count,
+                SucceededCount: succeeded,
+                FailedCount: results.Count - succeeded,
+                Results: results
+            );
+        }
+
         private async Task<List<(long Id, string Name, string HeadType)>> FetchAllHeadAuditTargetsAsync(
             AccountsDbContext dbContext,
             CancellationToken ct)

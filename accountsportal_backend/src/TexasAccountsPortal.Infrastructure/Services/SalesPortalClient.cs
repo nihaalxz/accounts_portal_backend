@@ -78,7 +78,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             };
 
             var response = await _httpClient.PostAsJsonAsync($"api/internal/wallet/heads/{headId}/credit", payload, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessWithDetailAsync(response, cancellationToken);
         }
 
         public async Task DebitHeadWalletAsync(
@@ -94,7 +94,44 @@ namespace TexasAccountsPortal.Infrastructure.Services
             };
 
             var response = await _httpClient.PostAsJsonAsync($"api/internal/wallet/heads/{headId}/debit", payload, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessWithDetailAsync(response, cancellationToken);
+        }
+
+        private static async Task EnsureSuccessWithDetailAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            var body = string.Empty;
+            try
+            {
+                body = await response.Content.ReadAsStringAsync(cancellationToken);
+            }
+            catch
+            {
+                // Ignore response body read errors when formatting failure details
+            }
+
+            var uri = response.RequestMessage?.RequestUri?.ToString() ?? "unknown";
+            var method = response.RequestMessage?.Method.Method ?? "POST";
+            var allow = response.Content?.Headers?.Allow is { Count: > 0 } allowHeaders
+                ? string.Join(", ", allowHeaders)
+                : null;
+
+            var detail = $"HTTP {(int)response.StatusCode} ({response.StatusCode}) on {method} {uri}";
+            if (!string.IsNullOrWhiteSpace(allow))
+            {
+                detail += $" [Allow: {allow}]";
+            }
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                var trimmed = body.Length > 500 ? body[..500] : body;
+                detail += $": {trimmed}";
+            }
+
+            throw new HttpRequestException(detail, null, response.StatusCode);
         }
 
         public async Task<decimal> GetServiceSaleAmountAsync(
