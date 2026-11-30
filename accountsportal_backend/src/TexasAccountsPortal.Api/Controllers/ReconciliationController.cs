@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Transactions;
@@ -21,15 +22,18 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly IAccountsDbContext _dbContext;
         private readonly IDbContextFactory<TexasAccountsPortal.Infrastructure.Data.AccountsDbContext>? _dbContextFactory;
         private readonly ITransactionPresentationMapper? _presentationMapper;
+        private readonly ISalesEntriesService? _salesEntriesService;
 
         public ReconciliationController(
             IAccountsDbContext dbContext,
             IDbContextFactory<TexasAccountsPortal.Infrastructure.Data.AccountsDbContext>? dbContextFactory = null,
-            ITransactionPresentationMapper? presentationMapper = null)
+            ITransactionPresentationMapper? presentationMapper = null,
+            ISalesEntriesService? salesEntriesService = null)
         {
             _dbContext = dbContext;
             _dbContextFactory = dbContextFactory;
             _presentationMapper = presentationMapper;
+            _salesEntriesService = salesEntriesService;
         }
 
         [HttpGet("summary")]
@@ -282,6 +286,29 @@ namespace TexasAccountsPortal.Api.Controllers
                 duplicatePostings,
                 isReconciled
             ));
+        }
+
+        [HttpGet("head-wallet-audit")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<IActionResult> GetHeadWalletAudit(
+            [FromQuery] string? format = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null)
+            {
+                return StatusCode(503, new { message = "Sales entries service is not available." });
+            }
+
+            var report = await _salesEntriesService.GetHeadWalletAuditAsync(ct);
+
+            if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+            {
+                var csv = TexasAccountsPortal.Infrastructure.Services.SalesEntriesService.BuildHeadWalletAuditCsv(report);
+                var fileName = $"head-wallet-audit-{DateTime.UtcNow:yyyyMMdd-HHmmss}.csv";
+                return File(System.Text.Encoding.UTF8.GetBytes(csv), "text/csv; charset=utf-8", fileName);
+            }
+
+            return Ok(report);
         }
     }
 

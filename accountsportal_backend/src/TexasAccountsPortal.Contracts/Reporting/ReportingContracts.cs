@@ -137,4 +137,50 @@ namespace TexasAccountsPortal.Contracts.Reporting
         string PaymentMethod,
         string Status
     );
+
+    public record HeadWalletAuditReportResponse(
+        DateTime GeneratedAtUtc,
+        int TotalHeadsChecked,
+        int CustomerHeadsChecked,
+        int AgentsChecked,
+        int BalancedHeadsCount,
+        int MismatchedHeadsCount,
+        decimal TotalAbsoluteDiscrepancy,
+        decimal TotalNetDiscrepancy,
+        int UnprocessedOutboxCount,
+        int FailedOutboxCount,
+        List<HeadWalletAuditItem> Mismatches,
+        List<UnprocessedHeadOutboxItem> UnprocessedOutboxMessages
+    );
+
+    public record HeadWalletAuditItem(
+        long HeadId,
+        string Name,
+        string HeadType,
+        decimal LiveWallet,
+        decimal RealLedgerNet,
+        decimal AdjustmentDiff,
+        decimal RealCredits,
+        decimal RealDebits,
+        int EntryCount,
+        int UnprocessedOutboxCount,
+        int FailedOutboxCount,
+        string? LatestOutboxStatus,
+        string? LatestOutboxError,
+        string SuspectedCause,
+        bool Truncated
+    );
+
+    public record UnprocessedHeadOutboxItem(
+        Guid OutboxId,
+        string MessageType,
+        long? HeadId,
+        decimal? Amount,
+        string? Reason,
+        string Status,
+        int AttemptCount,
+        string? LastError,
+        DateTime OccurredAtUtc,
+        DateTime? LastAttemptAtUtc
+    );
 }

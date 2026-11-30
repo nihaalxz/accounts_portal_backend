@@ -2760,6 +2760,286 @@ WHERE 1=1
             return results;
         }
 
+        public async Task<TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditReportResponse> GetHeadWalletAuditAsync(CancellationToken ct = default)
+        {
+            await using var dbContext = await _dbContextFactory.CreateDbContextAsync(ct);
+
+            var rawOutbox = await dbContext.OutboxMessages
+                .AsNoTracking()
+                .Where(m => m.Status != "processed" && (m.MessageType == "CreditHeadWallet" || m.MessageType == "DebitHeadWallet"))
+                .OrderByDescending(m => m.OccurredAt)
+                .ToListAsync(ct);
+
+            var parsedOutbox = rawOutbox.Select(ParseHeadWalletOutboxMessage).ToList();
+            var outboxByHeadId = parsedOutbox
+                .Where(o => o.HeadId.HasValue)
+                .GroupBy(o => o.HeadId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var targets = await FetchAllHeadAuditTargetsAsync(dbContext, ct);
+            var customerCount = targets.Count(t => t.HeadType == "customer");
+            var agentCount = targets.Count(t => t.HeadType == "agent");
+
+            var mismatches = new System.Collections.Concurrent.ConcurrentBag<TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditItem>();
+            using var gate = new SemaphoreSlim(6);
+
+            var tasks = targets.Select(async target =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    var item = await EvaluateHeadAuditTargetAsync(target, outboxByHeadId, ct);
+                    if (item != null)
+                    {
+                        mismatches.Add(item);
+                    }
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+
+            await Task.WhenAll(tasks);
+
+            var sortedMismatches = mismatches
+                .OrderByDescending(m => Math.Abs(m.AdjustmentDiff))
+                .ThenBy(m => m.HeadId)
+                .ToList();
+
+            var totalAbs = Math.Round(sortedMismatches.Sum(m => Math.Abs(m.AdjustmentDiff)), 3, MidpointRounding.AwayFromZero);
+            var totalNet = Math.Round(sortedMismatches.Sum(m => m.AdjustmentDiff), 3, MidpointRounding.AwayFromZero);
+
+            return new TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditReportResponse(
+                GeneratedAtUtc: DateTime.UtcNow,
+                TotalHeadsChecked: targets.Count,
+                CustomerHeadsChecked: customerCount,
+                AgentsChecked: agentCount,
+                BalancedHeadsCount: targets.Count - sortedMismatches.Count,
+                MismatchedHeadsCount: sortedMismatches.Count,
+                TotalAbsoluteDiscrepancy: totalAbs,
+                TotalNetDiscrepancy: totalNet,
+                UnprocessedOutboxCount: parsedOutbox.Count,
+                FailedOutboxCount: parsedOutbox.Count(o => string.Equals(o.Status, "failed", StringComparison.OrdinalIgnoreCase)),
+                Mismatches: sortedMismatches,
+                UnprocessedOutboxMessages: parsedOutbox
+            );
+        }
+
+        private async Task<List<(long Id, string Name, string HeadType)>> FetchAllHeadAuditTargetsAsync(
+            AccountsDbContext dbContext,
+            CancellationToken ct)
+        {
+            var targetsByKey = new Dictionary<(long Id, string HeadType), string>();
+            const int pageSize = 500;
+            for (var page = 1; page <= 100; page++)
+            {
+                var batch = await _salesPortalClient.GetHeadsAsync(page, pageSize, null, null, null, ct);
+                if (batch?.Items == null || batch.Items.Count == 0)
+                {
+                    break;
+                }
+
+                foreach (var h in batch.Items)
+                {
+                    var normalizedType = string.Equals(h.Type, "agent", StringComparison.OrdinalIgnoreCase)
+                        ? "agent"
+                        : "customer";
+                    var name = $"{h.FirstName} {h.LastName}".Trim();
+                    targetsByKey[(h.Id, normalizedType)] = string.IsNullOrWhiteSpace(name) ? $"Head #{h.Id}" : name;
+                }
+
+                if (batch.Items.Count < pageSize || (batch.TotalCount > 0 && page * pageSize >= batch.TotalCount))
+                {
+                    break;
+                }
+            }
+
+            var agents = await dbContext.Agents.AsNoTracking().ToListAsync(ct);
+            foreach (var agent in agents)
+            {
+                var key = (agent.Id, "agent");
+                if (!targetsByKey.ContainsKey(key))
+                {
+                    var name = agent.GetFullName();
+                    targetsByKey[key] = string.IsNullOrWhiteSpace(name) ? $"Agent #{agent.Id}" : name;
+                }
+            }
+
+            return targetsByKey
+                .Select(kvp => (kvp.Key.Id, kvp.Value, kvp.Key.HeadType))
+                .OrderBy(t => t.HeadType)
+                .ThenBy(t => t.Id)
+                .ToList();
+        }
+
+        private async Task<TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditItem?> EvaluateHeadAuditTargetAsync(
+            (long Id, string Name, string HeadType) target,
+            Dictionary<long, List<TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem>> outboxByHeadId,
+            CancellationToken ct)
+        {
+            var queryType = target.HeadType == "agent" ? "agent" : null;
+            var ledger = await GetHeadLedgerAsync(target.Id, queryType, 1, 5000, ct);
+
+            var adjustmentEntry = ledger.Items.FirstOrDefault(e =>
+                string.Equals(e.Type, "adjustment", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(e.Description, "Balance adjustment (legacy)", StringComparison.Ordinal));
+
+            if (adjustmentEntry == null)
+            {
+                return null;
+            }
+
+            var realEntries = ledger.Items
+                .Where(e => !ReferenceEquals(e, adjustmentEntry) && !string.Equals(e.Type, "opening", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var realCredits = Math.Round(realEntries.Sum(e => e.Credit), 3, MidpointRounding.AwayFromZero);
+            var realDebits = Math.Round(realEntries.Sum(e => e.Debit), 3, MidpointRounding.AwayFromZero);
+            var realNet = Math.Round(realCredits - realDebits, 3, MidpointRounding.AwayFromZero);
+            var adjDiff = Math.Round(adjustmentEntry.Credit - adjustmentEntry.Debit, 3, MidpointRounding.AwayFromZero);
+            var liveWallet = Math.Round(realNet + adjDiff, 3, MidpointRounding.AwayFromZero);
+
+            var headOutbox = (target.HeadType == "customer" && outboxByHeadId.TryGetValue(target.Id, out var matched))
+                ? matched
+                : new List<TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem>();
+
+            var failedCount = headOutbox.Count(o => string.Equals(o.Status, "failed", StringComparison.OrdinalIgnoreCase));
+            var latestOutbox = headOutbox.FirstOrDefault();
+            var truncated = ledger.TotalCount > ledger.Items.Count;
+
+            return new TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditItem(
+                HeadId: target.Id,
+                Name: target.Name,
+                HeadType: target.HeadType,
+                LiveWallet: liveWallet,
+                RealLedgerNet: realNet,
+                AdjustmentDiff: adjDiff,
+                RealCredits: realCredits,
+                RealDebits: realDebits,
+                EntryCount: realEntries.Count,
+                UnprocessedOutboxCount: headOutbox.Count,
+                FailedOutboxCount: failedCount,
+                LatestOutboxStatus: latestOutbox?.Status,
+                LatestOutboxError: latestOutbox?.LastError,
+                SuspectedCause: ClassifyWalletDiscrepancy(adjDiff, realCredits, realDebits, headOutbox),
+                Truncated: truncated
+            );
+        }
+
+        private static string ClassifyWalletDiscrepancy(
+            decimal adjDiff,
+            decimal realCredits,
+            decimal realDebits,
+            List<TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem> headOutbox)
+        {
+            if (headOutbox.Count > 0)
+            {
+                var unappliedNet = headOutbox.Sum(o =>
+                {
+                    var amt = o.Amount ?? 0m;
+                    return string.Equals(o.MessageType, "DebitHeadWallet", StringComparison.OrdinalIgnoreCase) ? -amt : amt;
+                });
+                return $"Unprocessed outbox sync ({headOutbox.Count} msg, unapplied {unappliedNet:+0.000;-0.000;0.000} BHD)";
+            }
+
+            if (realCredits == 0m && realDebits == 0m && Math.Abs(adjDiff) >= 0.001m)
+            {
+                return "Opening or legacy wallet balance without recorded ledger entries";
+            }
+
+            return "Ledger discrepancy (unlogged wallet update, deleted record, or historical sync gap)";
+        }
+
+        private static TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem ParseHeadWalletOutboxMessage(OutboxMessage msg)
+        {
+            long? headId = long.TryParse(msg.AggregateId, out var aggId) ? aggId : null;
+            decimal? amount = null;
+            string? reason = null;
+
+            if (!string.IsNullOrWhiteSpace(msg.Payload))
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(msg.Payload);
+                    var root = doc.RootElement;
+                    if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        foreach (var prop in root.EnumerateObject())
+                        {
+                            if (string.Equals(prop.Name, "HeadId", StringComparison.OrdinalIgnoreCase) && prop.Value.TryGetInt64(out var parsedId))
+                            {
+                                headId = parsedId;
+                            }
+                            else if (string.Equals(prop.Name, "Amount", StringComparison.OrdinalIgnoreCase) && prop.Value.TryGetDecimal(out var parsedAmt))
+                            {
+                                amount = parsedAmt;
+                            }
+                            else if (string.Equals(prop.Name, "Reason", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                            {
+                                reason = prop.Value.GetString();
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore malformed JSON payloads in diagnostic report
+                }
+            }
+
+            return new TexasAccountsPortal.Contracts.Reporting.UnprocessedHeadOutboxItem(
+                OutboxId: msg.Id,
+                MessageType: msg.MessageType,
+                HeadId: headId,
+                Amount: amount,
+                Reason: reason,
+                Status: msg.Status,
+                AttemptCount: msg.AttemptCount,
+                LastError: msg.LastError,
+                OccurredAtUtc: msg.OccurredAt,
+                LastAttemptAtUtc: msg.LastAttemptAt
+            );
+        }
+
+        public static string BuildHeadWalletAuditCsv(TexasAccountsPortal.Contracts.Reporting.HeadWalletAuditReportResponse report)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("HeadId,Name,HeadType,LiveWallet,RealLedgerNet,AdjustmentDiff,RealCredits,RealDebits,EntryCount,UnprocessedOutboxCount,FailedOutboxCount,LatestOutboxStatus,LatestOutboxError,SuspectedCause,Truncated");
+            foreach (var item in report.Mismatches)
+            {
+                sb.AppendLine(string.Join(",",
+                    item.HeadId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    EscapeCsvField(item.Name),
+                    EscapeCsvField(item.HeadType),
+                    item.LiveWallet.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture),
+                    item.RealLedgerNet.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture),
+                    item.AdjustmentDiff.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture),
+                    item.RealCredits.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture),
+                    item.RealDebits.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture),
+                    item.EntryCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    item.UnprocessedOutboxCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    item.FailedOutboxCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    EscapeCsvField(item.LatestOutboxStatus),
+                    EscapeCsvField(item.LatestOutboxError),
+                    EscapeCsvField(item.SuspectedCause),
+                    item.Truncated ? "true" : "false"
+                ));
+            }
+            return sb.ToString();
+        }
+
+        private static string EscapeCsvField(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return "";
+            }
+
+            var needsQuotes = value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0;
+            return needsQuotes ? $"\"{value.Replace("\"", "\"\"")}\"" : value;
+        }
+
     }
 }
 

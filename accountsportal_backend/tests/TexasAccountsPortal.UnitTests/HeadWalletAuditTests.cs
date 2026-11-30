@@ -1,0 +1,253 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Contracts.Disputes;
+using TexasAccountsPortal.Contracts.Reporting;
+using TexasAccountsPortal.Contracts.SalesEntries;
+using TexasAccountsPortal.Domain.Entities;
+using TexasAccountsPortal.Domain.Enums;
+using TexasAccountsPortal.Infrastructure.Data;
+using TexasAccountsPortal.Infrastructure.Services;
+using Xunit;
+
+namespace TexasAccountsPortal.UnitTests
+{
+    public class HeadWalletAuditTests
+    {
+        private sealed class InMemoryDbFactory : IDbContextFactory<AccountsDbContext>
+        {
+            private readonly DbContextOptions<AccountsDbContext> _options;
+
+            public InMemoryDbFactory(DbContextOptions<AccountsDbContext> options)
+            {
+                _options = options;
+            }
+
+            public AccountsDbContext CreateDbContext() => new AccountsDbContext(_options);
+        }
+
+        private sealed class FakeAuditSalesPortalClient : ISalesPortalClient
+        {
+            private readonly List<HeadSummaryResponse> _heads;
+            private readonly Dictionary<long, HeadDetailResponse> _details;
+            private readonly Dictionary<long, List<HeadLedgerEntryResponse>> _ledgers;
+
+            public FakeAuditSalesPortalClient(
+                List<HeadSummaryResponse> heads,
+                Dictionary<long, HeadDetailResponse> details,
+                Dictionary<long, List<HeadLedgerEntryResponse>> ledgers)
+            {
+                _heads = heads;
+                _details = details;
+                _ledgers = ledgers;
+            }
+
+            public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type = null, CancellationToken ct = default)
+                => GetHeadsAsync(page, pageSize, search, type, null, ct);
+
+            public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default)
+            {
+                var paged = _heads.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+                return Task.FromResult(PagedResponse<HeadSummaryResponse>.Create(paged, _heads.Count, page, pageSize));
+            }
+
+            public Task<HeadDetailResponse?> GetHeadByIdAsync(long id, CancellationToken ct)
+                => Task.FromResult(_details.TryGetValue(id, out var d) ? d : null);
+
+            public Task<PagedResponse<HeadLedgerEntryResponse>> GetHeadLedgerAsync(long headId, string? type, int page, int pageSize, CancellationToken ct)
+            {
+                var items = _ledgers.TryGetValue(headId, out var list) ? list : new List<HeadLedgerEntryResponse>();
+                var paged = items.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+                return Task.FromResult(PagedResponse<HeadLedgerEntryResponse>.Create(paged, items.Count, page, pageSize));
+            }
+
+            public Task SyncSupplierCostAsync(string referenceType, string referenceId, decimal netCost, decimal salesReturns, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task SyncGovtFeeUpdateAsync(string serviceType, string externalReference, long paymentId, decimal amount, long? supplierId, string? supplierName, string? referenceNumber, string? description, string? status = "verified", string? salesFeeRowKey = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task<decimal> GetServiceSaleAmountAsync(string serviceType, string serviceId, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task<DashboardSummaryResponse> GetDashboardSummaryAsync(CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<FlightBookingSummaryResponse>> GetFlightBookingsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<FlightBookingDetailResponse?> GetFlightBookingByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<HotelBookingSummaryResponse>> GetHotelBookingsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<HotelBookingDetailResponse?> GetHotelBookingByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<VisaApplicationSummaryResponse>> GetVisaApplicationsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<VisaApplicationDetailResponse?> GetVisaApplicationByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<VfsAppointmentSummaryResponse>> GetVfsAppointmentsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<VfsAppointmentDetailResponse?> GetVfsAppointmentByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<HolidayPackageSummaryResponse>> GetHolidayPackagesAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<HolidayPackageDetailResponse?> GetHolidayPackageByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<TransportationSummaryResponse>> GetTransportationsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<TransportationDetailResponse?> GetTransportationByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<OtherServiceSummaryResponse>> GetOtherServicesAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<OtherServiceDetailResponse?> GetOtherServiceByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<HeadDetailResponse?> UpdateHeadAsync(long id, UpdateHeadRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<bool> DeleteHeadAsync(long id, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<PagedResponse<LeadSummaryResponse>> GetLeadsAsync(int page, int pageSize, string? status, string? search, CancellationToken ct) => throw new NotImplementedException();
+            public Task<LeadDetailResponse?> GetLeadByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<ReceiptDetailResponse?> GetReceiptByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<ReceiptDetailResponse?> CreateReceiptAsync(CreateReceiptRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<ReceiptDetailResponse?> CreateReceiptAsync(CreateInternalReceiptRequest request, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<PagedResponse<HeadSummaryResponse>> GetSalesmanHeadsAsync(long salesmanId, string? search, int page, int pageSize, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<OperationalBookingFinancialsSummaryResponse> GetBookingFinancialsSummaryAsync(DateTime? startDate = null, DateTime? endDate = null, string? dealStatus = null, long? salesmanId = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesmanResponse>> GetSalesmenAsync(CancellationToken ct) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesmanReportResponse>> GetSalesmenReportAsync(DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesmanServiceEntryResponse>> GetSalesmanServiceEntriesAsync(long salesmanId, string? salesmanName = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesmanProfitRecordResponse>> GetSalesmanProfitRecordsAsync(long salesmanId, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task UpdatePaymentStatusAsync(string serviceType, string id, string status, string? paymentReference = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task SyncUserAsync(string name, string email, string? password, string userType, bool isActive, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesUserResponse>> GetSalesUsersAsync(CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task ToggleSalesUserStatusAsync(long id, bool isActive, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task ResetSalesUserPasswordAsync(long id, string newPassword, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task UpdateSalesUserEmailAsync(long id, string newEmail, CancellationToken cancellationToken) => throw new NotImplementedException();
+            public Task<PagedResponse<DisputeResponse>> GetDisputesAsync(int page, int pageSize, string? status, string? search, string? sort, CancellationToken ct) => throw new NotImplementedException();
+            public Task<DisputeResponse?> GetDisputeByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
+            public Task<DisputesDashboardResponse> GetDisputesDashboardAsync(CancellationToken ct) => throw new NotImplementedException();
+            public Task<DisputeResponse?> SubmitDisputeDecisionAsync(long id, DisputeDecisionRequest request, string resolvedBy, CancellationToken ct) => throw new NotImplementedException();
+            public Task<Dictionary<string, string>> GetBatchDocumentNumbersAsync(List<(string ServiceType, string ExternalReference)> items, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task NotifySupplierPaymentApprovedAsync(string? serviceType, string? externalReference, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task UpdateSalesUserTargetsAsync(long userId, decimal monthlyTarget, decimal profitTarget, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task<PagedResponse<QuotationSummaryResponse>> GetQuotationsAsync(int page, int pageSize, string? search, string? clientType, long? salesmanId, DateTime? startDate, DateTime? endDate, string? status, CancellationToken ct) => throw new NotImplementedException();
+            public Task<QuotationDetailResponse?> GetQuotationByIdAsync(string idOrDoc, CancellationToken ct) => throw new NotImplementedException();
+            public Task<byte[]?> GetQuotationPdfAsync(string idOrDoc, CancellationToken ct) => throw new NotImplementedException();
+            public Task<bool> UpdateQuotationStatusAsync(string idOrDoc, string status, string? note = null, CancellationToken ct = default) => throw new NotImplementedException();
+            public Task<bool> AddProfitAdjustmentAsync(SalesmanProfitAdjustmentRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+            public Task<IEnumerable<SalesmanProfitAdjustmentHistoryResponse>> GetProfitAdjustmentsAsync(long? salesmanId = null, string? bookingType = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        }
+
+        [Fact]
+        public async Task GetHeadWalletAuditAsync_DetectsLegacyAdjustmentAndFailedOutbox_WithoutMutatingState()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"HeadWalletAuditDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+
+            var t0 = new DateTime(2026, 11, 24, 10, 0, 0, DateTimeKind.Utc);
+
+            using (var seedDb = factory.CreateDbContext())
+            {
+                // Head 528: Accounts-side withdrawal (-46.000) recorded in Transaction, failed DebitHeadWallet outbox
+                seedDb.Transactions.Add(FinancialTransaction.Create(
+                    transactionType: FinancialTransactionType.Outgoing,
+                    amount: 46.000m,
+                    paymentMethod: PaymentMethod.Cash,
+                    createdBy: 1,
+                    sourceAccountId: 1,
+                    referenceType: TransactionReferenceType.Correction,
+                    referenceId: "WDR-528-1",
+                    description: "Withdrawal from Customer balance for EDWIN JOSE",
+                    recipientType: RecipientType.Head,
+                    recipientId: 528,
+                    initialStatus: FinancialTransactionStatus.Approved
+                ));
+
+                seedDb.OutboxMessages.Add(new OutboxMessage
+                {
+                    MessageType = "DebitHeadWallet",
+                    AggregateType = "Head",
+                    AggregateId = "528",
+                    Payload = "{\"HeadId\":528,\"Amount\":46.000,\"Reason\":\"Withdrawal from Customer balance\"}",
+                    Status = "failed",
+                    AttemptCount = 5,
+                    LastError = "HTTP 500 Internal Server Error",
+                    OccurredAt = t0.AddDays(4),
+                    LastAttemptAt = t0.AddDays(4).AddMinutes(10)
+                });
+
+                // Local Agent 99: Wallet has 25.000m while real local ledger net is 0m -> mismatch
+                var agent = new Agent { Id = 99, FirstName = "Alpha", LastName = "Agent", CreatedAt = t0 };
+                agent.CreditWallet(25.000m);
+                seedDb.Agents.Add(agent);
+
+                await seedDb.SaveChangesAsync();
+            }
+
+            var heads = new List<HeadSummaryResponse>
+            {
+                new(528, "EDWIN", "JOSE", "edwin@gmail.com", "97333475172", "Indian", "customer", "active", 46.000m, t0),
+                new(100, "BALANCED", "CUSTOMER", "bal@example.com", "97330000000", "Bahraini", "customer", "active", 10.000m, t0)
+            };
+
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [528] = new(528, "EDWIN", "JOSE", "edwin@gmail.com", "97333475172", "Indian", "customer", "active", 46.000m, null, t0),
+                [100] = new(100, "BALANCED", "CUSTOMER", "bal@example.com", "97330000000", "Bahraini", "customer", "active", 10.000m, null, t0)
+            };
+
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [528] = new()
+                {
+                    new(1, "visa", "Visa #1265", 23.000m, 0m, 0m, t0, "Credit"),
+                    new(2, "visa", "Visa #1266", 23.000m, 0m, 0m, t0.AddMinutes(1), "Credit"),
+                    new(3, "deposit", "Deposit #1", 0m, 46.000m, 0m, t0.AddMinutes(2), "Online"),
+                    new(4, "visa_application_rejection", "Refund #1", 0m, 23.000m, 0m, t0.AddDays(1), null),
+                    new(5, "visa_application_rejection", "Refund #2", 0m, 23.000m, 0m, t0.AddDays(1).AddMinutes(1), null)
+                },
+                [100] = new()
+                {
+                    new(10, "deposit", "Cash deposit", 0m, 10.000m, 10.000m, t0, "Cash")
+                }
+            };
+
+            var service = new SalesEntriesService(
+                factory,
+                new FakeAuditSalesPortalClient(heads, details, ledgers),
+                null!,
+                null!,
+                null!);
+
+            var report = await service.GetHeadWalletAuditAsync();
+
+            Assert.Equal(3, report.TotalHeadsChecked);
+            Assert.Equal(2, report.CustomerHeadsChecked);
+            Assert.Equal(1, report.AgentsChecked);
+            Assert.Equal(1, report.BalancedHeadsCount);
+            Assert.Equal(2, report.MismatchedHeadsCount);
+            Assert.Equal(71.000m, report.TotalAbsoluteDiscrepancy);
+            Assert.Equal(1, report.UnprocessedOutboxCount);
+            Assert.Equal(1, report.FailedOutboxCount);
+
+            var edwin = Assert.Single(report.Mismatches, m => m.HeadId == 528);
+            Assert.Equal("customer", edwin.HeadType);
+            Assert.Equal(46.000m, edwin.LiveWallet);
+            Assert.Equal(0.000m, edwin.RealLedgerNet);
+            Assert.Equal(46.000m, edwin.AdjustmentDiff);
+            Assert.Equal(92.000m, edwin.RealCredits);
+            Assert.Equal(92.000m, edwin.RealDebits);
+            Assert.Equal(1, edwin.UnprocessedOutboxCount);
+            Assert.Equal(1, edwin.FailedOutboxCount);
+            Assert.Equal("failed", edwin.LatestOutboxStatus);
+            Assert.Contains("Unprocessed outbox sync", edwin.SuspectedCause);
+            Assert.Contains("-46.000", edwin.SuspectedCause);
+
+            var agentMismatch = Assert.Single(report.Mismatches, m => m.HeadId == 99);
+            Assert.Equal("agent", agentMismatch.HeadType);
+            Assert.Equal(25.000m, agentMismatch.AdjustmentDiff);
+
+            // Confirm database remained untouched (strictly read-only)
+            using var verifyDb = factory.CreateDbContext();
+            var storedOutbox = await verifyDb.OutboxMessages.SingleAsync();
+            Assert.Equal("failed", storedOutbox.Status);
+            var storedAgent = await verifyDb.Agents.SingleAsync(a => a.Id == 99);
+            Assert.Equal(25.000m, storedAgent.Wallet);
+
+            // Confirm CSV builder formats headers and mismatched rows accurately
+            var csvText = SalesEntriesService.BuildHeadWalletAuditCsv(report);
+            Assert.Contains("HeadId,Name,HeadType,LiveWallet,RealLedgerNet,AdjustmentDiff", csvText);
+            Assert.Contains("528,EDWIN JOSE,customer,46.000,0.000,46.000", csvText);
+        }
+    }
+}
