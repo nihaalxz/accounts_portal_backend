@@ -298,6 +298,9 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.HasKey(s => s.Id);
             builder.Property(s => s.DocumentNumber).HasMaxLength(30);
             builder.HasIndex(s => s.DocumentNumber).IsUnique();
+            builder.Property(s => s.SupplierId).IsRequired(false);
+            builder.Property(s => s.IsWalkIn).HasDefaultValue(false);
+            builder.Property(s => s.SupplierName).HasMaxLength(200);
             builder.Property(s => s.Amount).HasColumnType("decimal(19,3)");
             builder.Property(s => s.Currency).IsRequired().HasMaxLength(10);
             builder.Property(s => s.SourceType).HasMaxLength(100);

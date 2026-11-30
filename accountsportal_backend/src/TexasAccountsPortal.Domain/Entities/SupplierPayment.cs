@@ -7,7 +7,9 @@ namespace TexasAccountsPortal.Domain.Entities
     {
         public long Id { get; private set; }
         public string DocumentNumber { get; set; } = "TXSPAY-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-        public long SupplierId { get; private set; }
+        public long? SupplierId { get; private set; }
+        public bool IsWalkIn { get; private set; }
+        public string? SupplierName { get; private set; }
         public decimal Amount { get; private set; }
         public string Currency { get; private set; } = "BHD";
         public PaymentMethod PaymentMethod { get; private set; }
@@ -40,7 +42,7 @@ namespace TexasAccountsPortal.Domain.Entities
         private SupplierPayment() { }
 
         public static SupplierPayment Create(
-            long supplierId,
+            long? supplierId,
             decimal amount,
             PaymentMethod paymentMethod,
             long requestedByUserId,
@@ -53,14 +55,18 @@ namespace TexasAccountsPortal.Domain.Entities
             string? description = null,
             string? correlationId = null,
             FinancialTransactionStatus initialStatus = FinancialTransactionStatus.Pending,
-            string? salesFeeRowKey = null)
+            string? salesFeeRowKey = null,
+            bool isWalkIn = false,
+            string? supplierName = null)
         {
             if (amount < 0)
                 throw new ArgumentException("Payment amount cannot be negative", nameof(amount));
 
             return new SupplierPayment
             {
-                SupplierId = supplierId,
+                SupplierId = isWalkIn ? null : supplierId,
+                IsWalkIn = isWalkIn,
+                SupplierName = string.IsNullOrWhiteSpace(supplierName) ? null : supplierName.Trim(),
                 Amount = amount,
                 PaymentMethod = paymentMethod,
                 RequestedByUserId = requestedByUserId,

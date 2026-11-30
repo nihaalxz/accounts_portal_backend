@@ -1,6 +1,17 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Contracts.SupplierPayments;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
+using TexasAccountsPortal.Domain.Services;
+using TexasAccountsPortal.Infrastructure.Data;
+using TexasAccountsPortal.Infrastructure.Services;
 using Xunit;
 
 namespace TexasAccountsPortal.UnitTests
@@ -115,6 +126,264 @@ namespace TexasAccountsPortal.UnitTests
             payment.Reject(rejectedByUserId: 88, reason: "Reason");
 
             Assert.Throws<InvalidOperationException>(() => payment.Reject(rejectedByUserId: 88, reason: "Reason"));
+        }
+
+        [Fact]
+        public void Create_WalkIn_ShouldAllowNullSupplierIdAndTrimSupplierName()
+        {
+            var payment = SupplierPayment.Create(
+                supplierId: 99,
+                amount: 45.500m,
+                paymentMethod: PaymentMethod.Cash,
+                requestedByUserId: 10,
+                sourceAccountId: 1,
+                sourceType: "account",
+                externalReference: "36",
+                serviceType: "flights",
+                description: "Walk-in cab fee",
+                isWalkIn: true,
+                supplierName: "  Al Noor Limo  "
+            );
+
+            Assert.Null(payment.SupplierId);
+            Assert.True(payment.IsWalkIn);
+            Assert.Equal("Al Noor Limo", payment.SupplierName);
+        }
+
+        [Fact]
+        public async Task PostSupplierPayment_WalkInCashByNormalAccountant_ShouldAutoApproveAndDebitCashWithoutSupplierWallet()
+        {
+            await using var db = CreateInMemoryDb();
+            var (normalUser, cash, _, registeredSupplier) = await SeedBookingPayoutFixturesAsync(db);
+            var service = CreateSettlementService(db);
+
+            var response = await service.PostSupplierPaymentAsync(
+                new CreateSupplierPaymentRequest(
+                    SupplierId: null,
+                    Amount: 35.250m,
+                    PaymentMethod: "cash",
+                    SourceAccountId: $"account_{cash.Id}",
+                    ReferenceNumber: "CASH-101",
+                    ExternalReference: "36",
+                    ServiceType: "flights",
+                    Description: "Walk-in courier supplier",
+                    SupplierName: "Quick Courier Co",
+                    IsWalkIn: true),
+                createdBy: normalUser.Id,
+                idempotencyKey: Guid.NewGuid().ToString(),
+                cancellationToken: CancellationToken.None);
+
+            Assert.Null(response.SupplierId);
+            Assert.True(response.IsWalkIn);
+            Assert.Equal("Quick Courier Co", response.SupplierName);
+            Assert.Equal("Approved", response.Status);
+            Assert.Equal("Cash", response.PaymentMethod);
+
+            var updatedCash = await db.Accounts.FirstAsync(a => a.Id == cash.Id);
+            Assert.Equal(464.750m, updatedCash.CurrentBalance);
+
+            var tx = await db.Transactions.FirstOrDefaultAsync();
+            Assert.NotNull(tx);
+            Assert.Null(tx!.SupplierId);
+            Assert.Equal("Quick Courier Co", tx.SupplierName);
+            Assert.Equal(35.250m, tx.Amount);
+
+            var untouchedSupplier = await db.Suppliers.FirstAsync(s => s.Id == registeredSupplier.Id);
+            Assert.Equal(200m, untouchedSupplier.Wallet);
+        }
+
+        [Fact]
+        public async Task PostSupplierPayment_WalkInBankByNormalAccountant_ShouldAutoApproveAndDebitBank()
+        {
+            await using var db = CreateInMemoryDb();
+            var (normalUser, _, bank, _) = await SeedBookingPayoutFixturesAsync(db);
+            var service = CreateSettlementService(db);
+
+            var response = await service.PostSupplierPaymentAsync(
+                new CreateSupplierPaymentRequest(
+                    SupplierId: null,
+                    Amount: 120.000m,
+                    PaymentMethod: "bank_transfer",
+                    SourceAccountId: $"bank_{bank.Id}",
+                    ReferenceNumber: "BNK-555",
+                    ExternalReference: "36",
+                    ServiceType: "flights",
+                    Description: "One-off charter vendor",
+                    SupplierName: "OneOff Vendor",
+                    IsWalkIn: true),
+                createdBy: normalUser.Id,
+                idempotencyKey: Guid.NewGuid().ToString(),
+                cancellationToken: CancellationToken.None);
+
+            Assert.Null(response.SupplierId);
+            Assert.True(response.IsWalkIn);
+            Assert.Equal("Approved", response.Status);
+
+            var updatedBank = await db.Banks.FirstAsync(b => b.Id == bank.Id);
+            Assert.Equal(880.000m, updatedBank.CurrentBalance);
+        }
+
+        [Theory]
+        [InlineData("credit", "bank_1", "Temp Vendor")]
+        [InlineData("supplier_wallet", "bank_1", "Temp Vendor")]
+        [InlineData("cash", null, "Temp Vendor")]
+        [InlineData("cash", "account_1", "   ")]
+        public async Task PostSupplierPayment_WalkInInvalidInput_ShouldThrowInvalidOperation(
+            string paymentMethod,
+            string? sourceAccountId,
+            string supplierName)
+        {
+            await using var db = CreateInMemoryDb();
+            var (normalUser, _, _, _) = await SeedBookingPayoutFixturesAsync(db);
+            var service = CreateSettlementService(db);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostSupplierPaymentAsync(
+                new CreateSupplierPaymentRequest(
+                    SupplierId: null,
+                    Amount: 25m,
+                    PaymentMethod: paymentMethod,
+                    SourceAccountId: sourceAccountId,
+                    ReferenceNumber: null,
+                    ExternalReference: "36",
+                    ServiceType: "flights",
+                    Description: "Invalid walk-in test",
+                    SupplierName: supplierName,
+                    IsWalkIn: true),
+                createdBy: normalUser.Id,
+                idempotencyKey: Guid.NewGuid().ToString(),
+                cancellationToken: CancellationToken.None));
+        }
+
+        private static AccountsDbContext CreateInMemoryDb()
+        {
+            var options = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"SupplierPaymentTests_{Guid.NewGuid():N}")
+                .Options;
+            return new AccountsDbContext(options);
+        }
+
+        private static async Task<(AccountsUser normalUser, Account cash, Bank bank, Supplier supplier)> SeedBookingPayoutFixturesAsync(AccountsDbContext db)
+        {
+            var normalUser = new AccountsUser
+            {
+                Id = 2L,
+                Name = "Regular Accountant",
+                Email = "acc@texas.com",
+                UserType = "Accounts",
+                IsActive = true
+            };
+            var cash = new Account
+            {
+                Id = 1L,
+                Name = "Petty Cash",
+                Type = AccountType.Cash,
+                IsActive = true
+            };
+            cash.InitializeBalance(500m);
+
+            var bank = new Bank
+            {
+                Id = 1L,
+                BankName = "NBB",
+                AccountNumber = "001122",
+                IsActive = true
+            };
+            bank.InitializeBalance(1000m);
+
+            var supplier = new Supplier
+            {
+                Id = 1L,
+                Name = "Air India",
+                Code = "FC"
+            };
+            supplier.SetInitialWallet(200m);
+
+            db.Users.Add(normalUser);
+            db.Accounts.Add(cash);
+            db.Banks.Add(bank);
+            db.Suppliers.Add(supplier);
+            await db.SaveChangesAsync();
+
+            return (normalUser, cash, bank, supplier);
+        }
+
+        private static SettlementService CreateSettlementService(AccountsDbContext db)
+        {
+            var executor = new DirectExecutor();
+            var salesClient = DefaultAsyncProxy<ISalesPortalClient>.Create();
+            var docGen = new TestDocNoGenerator();
+            var glPosting = DefaultAsyncProxy<IAccountingPostingService>.Create();
+            var mapping = DefaultAsyncProxy<IAccountingMappingProvider>.Create();
+            var ledgerNotif = DefaultAsyncProxy<ILedgerNotificationService>.Create();
+            var walletNotif = DefaultAsyncProxy<IWalletNotificationService>.Create();
+            var outstandingNotif = DefaultAsyncProxy<IOutstandingNotificationService>.Create();
+
+            var approvalService = new SettlementApprovalService(
+                db,
+                executor,
+                salesClient,
+                glPosting,
+                mapping,
+                ledgerNotif,
+                walletNotif,
+                outstandingNotif);
+
+            return new SettlementService(
+                db,
+                salesClient,
+                docGen,
+                approvalService,
+                executor,
+                new NoOpIdempotencyStore());
+        }
+
+        private sealed class DirectExecutor : ITransactionalExecutor
+        {
+            public Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> action, CancellationToken cancellationToken)
+                => action(cancellationToken);
+        }
+
+        private sealed class TestDocNoGenerator : IDocumentNumberGenerator
+        {
+            private int _seq = 1;
+            public Task<string> GenerateDocumentNumberAsync(string prefix, string sequenceName, CancellationToken ct = default)
+                => Task.FromResult($"{prefix}{Interlocked.Increment(ref _seq):D6}");
+        }
+
+        private sealed class NoOpIdempotencyStore : IIdempotencyRecoveryStore
+        {
+            public Task<IdempotencyRecord?> GetRecordAsync(string id, CancellationToken cancellationToken)
+                => Task.FromResult<IdempotencyRecord?>(null);
+
+            public Task CreatePendingRecordAsync(string id, string scope, string key, string requestHash, string payload, CancellationToken cancellationToken)
+                => Task.CompletedTask;
+
+            public Task CompleteRecordAsync(string id, int statusCode, string body, CancellationToken cancellationToken)
+                => Task.CompletedTask;
+
+            public Task RemovePendingRecordAsync(string id, CancellationToken cancellationToken)
+                => Task.CompletedTask;
+        }
+
+        private class DefaultAsyncProxy<T> : DispatchProxy where T : class
+        {
+            public static T Create() => Create<T, DefaultAsyncProxy<T>>();
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                var returnType = targetMethod!.ReturnType;
+                if (returnType == typeof(Task))
+                {
+                    return Task.CompletedTask;
+                }
+                if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>))
+                {
+                    var resultType = returnType.GetGenericArguments()[0];
+                    var defaultVal = resultType.IsValueType ? Activator.CreateInstance(resultType) : null;
+                    return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(resultType).Invoke(null, new[] { defaultVal });
+                }
+                return returnType.IsValueType ? Activator.CreateInstance(returnType) : null;
+            }
         }
     }
 }

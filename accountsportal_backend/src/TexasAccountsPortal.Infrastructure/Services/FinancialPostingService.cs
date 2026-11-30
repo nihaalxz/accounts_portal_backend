@@ -1231,15 +1231,30 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     if (completed)
                         throw new InvalidOperationException("This service has been marked as completed.");
 
-                    var supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId }, ct);
-                    if (supplier == null)
-                        throw new KeyNotFoundException("Supplier not found.");
+                    Supplier? supplier = null;
+                    if (request.IsWalkIn)
+                    {
+                        if (string.IsNullOrWhiteSpace(request.SupplierName))
+                            throw new InvalidOperationException("Temporary/walk-in supplier name is required.");
+                    }
+                    else
+                    {
+                        if (!request.SupplierId.HasValue || request.SupplierId.Value <= 0)
+                            throw new KeyNotFoundException("Supplier not found.");
+
+                        supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId.Value }, ct);
+                        if (supplier == null)
+                            throw new KeyNotFoundException("Supplier not found.");
+                    }
 
                     var user = await _dbContext.FindAsync<AccountsUser>(new object[] { createdBy }, ct);
                     if (user == null)
                         throw new KeyNotFoundException("User not found.");
 
-                    if (!Enum.TryParse<PaymentMethod>(request.PaymentMethod, true, out var payMethod))
+                    var pmStr = string.Equals(request.PaymentMethod, "bank_transfer", StringComparison.OrdinalIgnoreCase)
+                        ? "BankTransfer"
+                        : request.PaymentMethod;
+                    if (!Enum.TryParse<PaymentMethod>(pmStr, true, out var payMethod))
                     {
                         payMethod = PaymentMethod.BankTransfer;
                     }
@@ -1274,7 +1289,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     var status = user.IsMasterAccountant() ? FinancialTransactionStatus.Approved : FinancialTransactionStatus.Pending;
 
                     var payment = SupplierPayment.Create(
-                        request.SupplierId,
+                        request.IsWalkIn ? null : request.SupplierId,
                         request.Amount,
                         payMethod,
                         createdBy,
@@ -1286,7 +1301,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         Domain.Services.TransactionReferenceTypeParser.Normalize(request.ServiceType)?.ToString() ?? request.ServiceType,
                         request.Description,
                         correlationId,
-                        FinancialTransactionStatus.Pending
+                        FinancialTransactionStatus.Pending,
+                        isWalkIn: request.IsWalkIn,
+                        supplierName: string.IsNullOrWhiteSpace(request.SupplierName) ? supplier?.Name : request.SupplierName.Trim()
                     );
 
                     _dbContext.Add(payment);
@@ -1299,6 +1316,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         {
                             if (payMethod == PaymentMethod.Credit)
                             {
+                                if (supplier == null)
+                                    throw new InvalidOperationException("Walk-in supplier payments cannot use Credit.");
                                 supplier.DebitWallet(request.Amount);
                             }
                             else
@@ -1322,7 +1341,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                                     account.Debit(request.Amount);
                                 }
 
-                                supplier.CreditWallet(request.Amount);
+                                if (!request.IsWalkIn && supplier != null)
+                                {
+                                    supplier.CreditWallet(request.Amount);
+                                }
                             }
 
                             if (!TransactionReferenceTypeParser.TryParse(Domain.Services.TransactionReferenceTypeParser.Normalize(request.ServiceType)?.ToString() ?? request.ServiceType, out var refType))
@@ -1407,12 +1429,16 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 if (payment.Status != FinancialTransactionStatus.Pending)
                     throw new InvalidOperationException("Only pending supplier payments can be approved");
 
-                var supplier = await _dbContext.FindAsync<Supplier>(new object[] { payment.SupplierId }, ct);
-                if (supplier == null)
+                var supplier = payment.SupplierId.HasValue
+                    ? await _dbContext.FindAsync<Supplier>(new object[] { payment.SupplierId.Value }, ct)
+                    : null;
+                if (supplier == null && !payment.IsWalkIn)
                     throw new KeyNotFoundException("Supplier not found.");
 
                 if (payment.PaymentMethod == PaymentMethod.Credit || payment.PaymentMethod == PaymentMethod.Wallet)
                 {
+                    if (supplier == null)
+                        throw new InvalidOperationException("Walk-in supplier payments cannot use Credit or Wallet.");
                     supplier.DebitWallet(payment.Amount);
                 }
                 else
@@ -1436,7 +1462,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         account.Debit(payment.Amount);
                     }
 
-                    supplier.CreditWallet(payment.Amount);
+                    if (!payment.IsWalkIn && supplier != null)
+                    {
+                        supplier.CreditWallet(payment.Amount);
+                    }
                 }
 
                 payment.Approve(approvedBy);
@@ -1457,7 +1486,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     referenceId: payment.ExternalReference,
                     description: payment.Description,
                     supplierId: payment.SupplierId,
-                    supplierName: supplier.Name,
+                    supplierName: supplier?.Name ?? payment.SupplierName,
                     initialStatus: FinancialTransactionStatus.Pending
                 );
                 tx.Approve(approvedBy);
@@ -2258,7 +2287,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 s.UpdatedAt,
                 s.RowVersion != null ? Convert.ToBase64String(s.RowVersion) : null,
                 ServiceType: s.ServiceType,
-                DocumentNumber: s.DocumentNumber
+                DocumentNumber: s.DocumentNumber,
+                IsWalkIn: s.IsWalkIn,
+                SupplierName: s.SupplierName
             );
         }
 

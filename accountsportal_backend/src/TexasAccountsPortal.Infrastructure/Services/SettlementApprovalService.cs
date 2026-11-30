@@ -90,19 +90,31 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }
                 }
 
-                var supplier = await _dbContext.FindAsync<Supplier>(new object[] { payment.SupplierId }, ct);
-                if (supplier == null)
+                Supplier? supplier = null;
+                if (payment.SupplierId.HasValue)
+                {
+                    supplier = await _dbContext.FindAsync<Supplier>(new object[] { payment.SupplierId.Value }, ct);
+                    if (supplier == null)
+                        throw new KeyNotFoundException("Supplier not found.");
+                }
+                else if (!payment.IsWalkIn)
+                {
                     throw new KeyNotFoundException("Supplier not found.");
+                }
 
                 // Apply Balances
                 if (payment.Amount > 0)
                 {
                     if (payment.PaymentMethod == PaymentMethod.Credit)
                     {
+                        if (supplier == null)
+                            throw new InvalidOperationException("Walk-in supplier payments cannot use Credit.");
                         supplier.DebitWallet(payment.Amount);
                     }
                     else if (payment.PaymentMethod == PaymentMethod.Wallet)
                     {
+                        if (supplier == null)
+                            throw new InvalidOperationException("Walk-in supplier payments cannot use Wallet.");
                         supplier.DebitWallet(payment.Amount);
                     }
                     else
@@ -124,7 +136,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                                 if (account == null) throw new KeyNotFoundException("Destination account not found.");
                                 account.Credit(payment.Amount);
                             }
-                            supplier.DebitWallet(payment.Amount);
+                            supplier?.DebitWallet(payment.Amount);
                         }
                         else
                         {
@@ -146,8 +158,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
                                 account.Debit(payment.Amount);
                             }
 
-                            // Cash/Bank payment to supplier (top-up, advance, or debt settlement) increases supplier wallet
-                            supplier.CreditWallet(payment.Amount);
+                            // Cash/Bank payment to a registered supplier (top-up, advance, or debt settlement) increases supplier wallet.
+                            // Walk-in payments settle directly from Cash/Bank with no ongoing supplier wallet balance.
+                            if (!payment.IsWalkIn && supplier != null)
+                            {
+                                supplier.CreditWallet(payment.Amount);
+                            }
                         }
                     }
                 }
@@ -173,7 +189,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         referenceId: payment.ExternalReference,
                         description: payment.Description ?? $"Supplier Payout: {payment.ReferenceNumber}",
                         supplierId: payment.SupplierId,
-                        supplierName: supplier.Name,
+                        supplierName: supplier?.Name ?? payment.SupplierName,
                         initialStatus: FinancialTransactionStatus.Pending
                     );
                     tx.Approve(approvedBy);
@@ -212,22 +228,25 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     supplierId: payment.SupplierId,
                     cancellationToken: ct);
 
-                if (payment.PaymentMethod == PaymentMethod.Credit)
+                if (payment.PaymentMethod == PaymentMethod.Credit && payment.SupplierId.HasValue)
                 {
                     await _walletNotificationService.PublishWalletChangedAsync(
                         referenceType: ReferenceTypes.SupplierPayment,
                         referenceId: payment.Id.ToString(),
-                        ownerId: payment.SupplierId,
+                        ownerId: payment.SupplierId.Value,
                         ownerType: "supplier",
                         cancellationToken: ct);
                 }
 
-                await _outstandingNotificationService.PublishOutstandingChangedAsync(
-                    referenceType: ReferenceTypes.SupplierPayment,
-                    referenceId: payment.Id.ToString(),
-                    ownerId: payment.SupplierId,
-                    ownerType: "supplier",
-                    cancellationToken: ct);
+                if (payment.SupplierId.HasValue)
+                {
+                    await _outstandingNotificationService.PublishOutstandingChangedAsync(
+                        referenceType: ReferenceTypes.SupplierPayment,
+                        referenceId: payment.Id.ToString(),
+                        ownerId: payment.SupplierId.Value,
+                        ownerType: "supplier",
+                        cancellationToken: ct);
+                }
 
                 await _dbContext.SaveChangesAsync(ct);
                 return MapToPaymentResponse(payment);
@@ -886,7 +905,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 s.UpdatedAt,
                 s.RowVersion != null ? Convert.ToBase64String(s.RowVersion) : null,
                 ServiceType: s.ServiceType,
-                DocumentNumber: s.DocumentNumber
+                DocumentNumber: s.DocumentNumber,
+                IsWalkIn: s.IsWalkIn,
+                SupplierName: s.SupplierName
             );
         }
 

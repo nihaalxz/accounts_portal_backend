@@ -618,15 +618,15 @@ namespace TexasAccountsPortal.Api.Controllers
                             }
 
                             var salesClient = HttpContext.RequestServices.GetService<TexasAccountsPortal.Application.Interfaces.ISalesPortalClient>();
-                            if (salesClient != null)
+                            if (salesClient != null && existing.SupplierId.HasValue)
                             {
-                                var supp = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == existing.SupplierId);
+                                var supp = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == existing.SupplierId.Value);
                                 await salesClient.SyncGovtFeeUpdateAsync(
                                     request.ServiceType ?? "Visa",
                                     request.ExternalReference,
                                     existing.Id,
                                     existing.Amount,
-                                    existing.SupplierId,
+                                    existing.SupplierId.Value,
                                     supp?.Name,
                                     existing.ReferenceNumber,
                                     existing.Description,

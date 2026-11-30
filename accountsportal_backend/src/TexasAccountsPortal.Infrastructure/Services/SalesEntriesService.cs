@@ -1396,7 +1396,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.RowVersion != null ? Convert.ToBase64String(p.RowVersion) : null,
                 !string.IsNullOrWhiteSpace(p.SalesFeeRowKey) || p.ServiceType == "Government Fee" || p.ServiceType == "govt_fee" || (p.Description != null && p.Description.Contains("Government")) ? "Operator" : (spUsers.TryGetValue(p.RequestedByUserId, out var uName) ? uName : null),
                 p.SourceBankId.HasValue && spBanks.TryGetValue(p.SourceBankId.Value, out var bName) ? bName : null,
-                p.SourceAccountId.HasValue && spAccounts.TryGetValue(p.SourceAccountId.Value, out var aName) ? aName : null
+                p.SourceAccountId.HasValue && spAccounts.TryGetValue(p.SourceAccountId.Value, out var aName) ? aName : null,
+                p.ServiceType,
+                p.DocumentNumber,
+                p.IsWalkIn,
+                p.SupplierName
             )).ToList();
 
             var salesReturns = rawSalesReturns.Select(r => new SalesReturnResponse(

@@ -132,9 +132,27 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 return await _executor.ExecuteInTransactionAsync(async (ct) =>
                 {
-                    var supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId }, ct);
-                    if (supplier == null)
-                        throw new KeyNotFoundException("Supplier not found.");
+                    Supplier? supplier = null;
+                    string? resolvedSupplierName = string.IsNullOrWhiteSpace(request.SupplierName)
+                        ? null
+                        : request.SupplierName.Trim();
+
+                    if (request.IsWalkIn)
+                    {
+                        if (string.IsNullOrWhiteSpace(resolvedSupplierName))
+                            throw new InvalidOperationException("Temporary/walk-in supplier name is required.");
+                    }
+                    else
+                    {
+                        if (!request.SupplierId.HasValue || request.SupplierId.Value <= 0)
+                            throw new KeyNotFoundException("Supplier not found.");
+
+                        supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId.Value }, ct);
+                        if (supplier == null)
+                            throw new KeyNotFoundException("Supplier not found.");
+
+                        resolvedSupplierName ??= supplier.Name;
+                    }
 
                     var user = await _dbContext.FindAsync<AccountsUser>(new object[] { createdBy }, ct);
                     if (user == null)
@@ -143,9 +161,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     var pmStr = request.PaymentMethod;
                     if (string.Equals(pmStr, "supplier_wallet", StringComparison.OrdinalIgnoreCase))
                         pmStr = "Wallet";
+                    else if (string.Equals(pmStr, "bank_transfer", StringComparison.OrdinalIgnoreCase))
+                        pmStr = "BankTransfer";
 
                     if (!Enum.TryParse<PaymentMethod>(pmStr, true, out var payMethod))
                         payMethod = PaymentMethod.BankTransfer;
+
+                    if (request.IsWalkIn && payMethod != PaymentMethod.Cash && payMethod != PaymentMethod.Bank && payMethod != PaymentMethod.BankTransfer)
+                        throw new InvalidOperationException("Walk-in supplier payments only support Cash or Bank Account.");
 
                     long? sourceBankId = null;
                     long? sourceAccountId = null;
@@ -173,7 +196,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             }
                         }
                     }
-                    else if (payMethod != PaymentMethod.Credit && request.Amount > 0)
+
+                    if (request.IsWalkIn && !sourceBankId.HasValue && !sourceAccountId.HasValue)
+                        throw new InvalidOperationException("Source Cash or Bank account is required for walk-in supplier payments.");
+
+                    if (payMethod != PaymentMethod.Credit && payMethod != PaymentMethod.Wallet && request.Amount > 0)
                     {
                         if (sourceBankId.HasValue)
                         {
@@ -195,7 +222,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     var docNo = await _documentNumberGenerator.GenerateDocumentNumberAsync("TXSPAY", "Seq_SupplierPaymentDocNo", ct);
 
                     var payment = SupplierPayment.Create(
-                        request.SupplierId,
+                        request.IsWalkIn ? null : request.SupplierId,
                         request.Amount,
                         payMethod,
                         createdBy,
@@ -207,7 +234,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         TransactionReferenceTypeParser.Normalize(request.ServiceType)?.ToString() ?? request.ServiceType,
                         request.Description,
                         correlationId,
-                        FinancialTransactionStatus.Pending
+                        FinancialTransactionStatus.Pending,
+                        isWalkIn: request.IsWalkIn,
+                        supplierName: resolvedSupplierName
                     );
                     payment.DocumentNumber = docNo;
 
@@ -687,7 +716,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 s.RowVersion != null ? Convert.ToBase64String(s.RowVersion) : null,
                 creatorName,
                 ServiceType: s.ServiceType,
-                DocumentNumber: s.DocumentNumber
+                DocumentNumber: s.DocumentNumber,
+                IsWalkIn: s.IsWalkIn,
+                SupplierName: s.SupplierName
             );
         }
 

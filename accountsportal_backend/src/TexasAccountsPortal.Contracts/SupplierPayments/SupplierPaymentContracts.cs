@@ -3,15 +3,16 @@ using System;
 namespace TexasAccountsPortal.Contracts.SupplierPayments
 {
     public record CreateSupplierPaymentRequest(
-        long SupplierId,
+        long? SupplierId,
         decimal Amount,
-        string PaymentMethod, // "bank_transfer", "credit"
+        string PaymentMethod, // "bank_transfer", "cash", "credit", "supplier_wallet"
         string? SourceAccountId, // e.g. "bank_1" or "account_2" to map legacy format
         string? ReferenceNumber,
         string? ExternalReference, // service_id
         string? ServiceType, // service_type
         string? Description,
-        string SupplierName
+        string? SupplierName = null,
+        bool IsWalkIn = false
     );
 
     public record ApproveSupplierPaymentRequest(long ApprovedBy);
@@ -29,7 +30,7 @@ namespace TexasAccountsPortal.Contracts.SupplierPayments
 
     public record SupplierPaymentResponse(
         long Id,
-        long SupplierId,
+        long? SupplierId,
         decimal Amount,
         string Currency,
         string PaymentMethod,
@@ -55,6 +56,8 @@ namespace TexasAccountsPortal.Contracts.SupplierPayments
         string? SourceBankName = null,
         string? SourceAccountName = null,
         string? ServiceType = null,
-        string? DocumentNumber = null
+        string? DocumentNumber = null,
+        bool IsWalkIn = false,
+        string? SupplierName = null
     );
 }

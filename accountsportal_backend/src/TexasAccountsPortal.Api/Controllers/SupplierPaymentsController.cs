@@ -71,7 +71,7 @@ namespace TexasAccountsPortal.Api.Controllers
                 .OrderByDescending(p => p.RequestedAt)
                 .ToListAsync(ct);
 
-            var supplierIds = payments.Select(p => p.SupplierId).Distinct().ToList();
+            var supplierIds = payments.Where(p => p.SupplierId.HasValue).Select(p => p.SupplierId!.Value).Distinct().ToList();
             var suppliers = await _dbContext.Suppliers
                 .AsNoTracking()
                 .Where(s => supplierIds.Contains(s.Id))
@@ -97,7 +97,10 @@ namespace TexasAccountsPortal.Api.Controllers
                     {
                         id = p.Id,
                         supplierId = p.SupplierId,
-                        supplierName = suppliers.TryGetValue(p.SupplierId, out var sName) ? sName : $"Supplier #{p.SupplierId}",
+                        isWalkIn = p.IsWalkIn,
+                        supplierName = p.IsWalkIn
+                            ? (p.SupplierName ?? "Walk-in Supplier")
+                            : (p.SupplierId.HasValue && suppliers.TryGetValue(p.SupplierId.Value, out var sName) ? sName : (p.SupplierName ?? $"Supplier #{p.SupplierId}")),
                         amount = p.Amount,
                         currency = p.Currency,
                         paymentMethod = p.PaymentMethod.ToString(),
