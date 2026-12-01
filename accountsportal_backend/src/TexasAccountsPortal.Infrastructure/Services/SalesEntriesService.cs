@@ -121,10 +121,15 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type = null, CancellationToken ct = default)
         {
-            return GetHeadsAsync(page, pageSize, search, type, null, ct);
+            return GetHeadsAsync(page, pageSize, search, type, null, null, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, null, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
         {
             var filterType = (type ?? "").Trim();
             if (string.Equals(filterType, "all", StringComparison.OrdinalIgnoreCase))
@@ -134,7 +139,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             try
             {
-                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, ct);
+                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, sortBy, sortOrder, ct);
                 if (salesPortalHeads != null)
                 {
                     return salesPortalHeads;

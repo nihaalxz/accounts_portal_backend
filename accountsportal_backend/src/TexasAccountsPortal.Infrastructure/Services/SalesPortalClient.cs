@@ -357,10 +357,15 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type = null, CancellationToken ct = default)
         {
-            return GetHeadsAsync(page, pageSize, search, type, null, ct);
+            return GetHeadsAsync(page, pageSize, search, type, null, null, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, null, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
         {
             var path = (salesmanId.HasValue && salesmanId.Value > 0)
                 ? $"api/internal/operations/salesmen/{salesmanId.Value}/heads"
@@ -373,6 +378,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (salesmanId.HasValue && salesmanId.Value > 0)
             {
                 url += $"&salesmanId={salesmanId.Value}";
+            }
+            if (!string.IsNullOrWhiteSpace(sortBy))
+            {
+                url += $"&sortBy={System.Uri.EscapeDataString(sortBy)}";
+            }
+            if (!string.IsNullOrWhiteSpace(sortOrder))
+            {
+                url += $"&sortOrder={System.Uri.EscapeDataString(sortOrder)}";
             }
             return await GetAsync<PagedResponse<HeadSummaryResponse>>(url, ct);
         }
