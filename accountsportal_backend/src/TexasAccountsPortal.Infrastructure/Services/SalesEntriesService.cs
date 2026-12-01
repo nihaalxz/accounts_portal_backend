@@ -2694,11 +2694,10 @@ SELECT
     a.amount AS delta_amount,
     ISNULL(a.description, '') AS reason,
     a.created_at AS timestamp,
-    ISNULL(cb.name, 'Master Accountant') AS modified_by
+    a.created_by_user_id
 FROM salesman_profit_adjustments a
 LEFT JOIN salesman_profit_records r ON a.salesman_profit_record_id = r.id
 LEFT JOIN users u ON a.salesman_id = u.id
-LEFT JOIN users cb ON a.created_by_user_id = cb.id
 LEFT JOIN sales_visa_applications v ON (LOWER(a.booking_type) LIKE '%visa%' AND (a.booking_id = v.id OR (a.document_number IS NOT NULL AND a.document_number = v.document_number)))
 LEFT JOIN heads h_v ON v.head_id = h_v.id
 LEFT JOIN flight_bookings f ON (LOWER(a.booking_type) LIKE '%flight%' AND (a.booking_id = f.id OR (a.document_number IS NOT NULL AND a.document_number = f.document_number)))
@@ -2724,6 +2723,11 @@ WHERE 1=1
 
             try
             {
+                await using var accountsDb = await _dbContextFactory.CreateDbContextAsync(ct);
+                var accountsUsers = await accountsDb.Users
+                    .AsNoTracking()
+                    .ToDictionaryAsync(usr => usr.Id, usr => usr.Name, ct);
+
                 using var conn = new Microsoft.Data.SqlClient.SqlConnection(connStr);
                 await conn.OpenAsync(ct);
                 using var cmd = conn.CreateCommand();
@@ -2750,7 +2754,11 @@ WHERE 1=1
                     var delta = reader["delta_amount"] != DBNull.Value ? Convert.ToDecimal(reader["delta_amount"]) : 0m;
                     var reason = reader["reason"] != DBNull.Value ? reader["reason"].ToString()! : "";
                     var timestamp = reader["timestamp"] != DBNull.Value ? Convert.ToDateTime(reader["timestamp"]) : DateTime.UtcNow;
-                    var modBy = reader["modified_by"] != DBNull.Value ? reader["modified_by"].ToString() : "Master Accountant";
+                    // created_by_user_id stores the Accounts Portal user ID who submitted the adjustment.
+                    long? createdByUserId = reader["created_by_user_id"] != DBNull.Value ? Convert.ToInt64(reader["created_by_user_id"]) : null;
+                    var modBy = createdByUserId.HasValue && accountsUsers.TryGetValue(createdByUserId.Value, out var accUserName) && !string.IsNullOrWhiteSpace(accUserName)
+                        ? accUserName
+                        : "Master Accountant";
 
                     results.Add(new SalesmanProfitAdjustmentHistoryResponse(
                         idVal,
