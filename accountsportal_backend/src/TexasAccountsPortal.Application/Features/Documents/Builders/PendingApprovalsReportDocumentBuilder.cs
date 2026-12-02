@@ -24,6 +24,26 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         "pending-approvals", "pending-approval", "approvals", "approvals-summary", "approval-audit", "pending"
     };
 
+    // Booking supplier payments (normally approved by regular accountants) and mirror
+    // transactions of Expenses / SupplierPayments / Payroll do not belong in Section 3.
+    private static readonly HashSet<TransactionReferenceType> ExcludedTransactionReferenceTypes = new()
+    {
+        TransactionReferenceType.Visa,
+        TransactionReferenceType.Flight,
+        TransactionReferenceType.Hotel,
+        TransactionReferenceType.Holiday,
+        TransactionReferenceType.Transport,
+        TransactionReferenceType.Vfs,
+        TransactionReferenceType.Other,
+        TransactionReferenceType.Sale,
+        TransactionReferenceType.Receipt,
+        TransactionReferenceType.Expense,
+        TransactionReferenceType.SupplierWallet,
+        TransactionReferenceType.SupplierCreditClearance,
+        TransactionReferenceType.SupplierPayment,
+        TransactionReferenceType.Salary
+    };
+
     public PendingApprovalsReportDocumentBuilder(
         IAccountsDbContext dbContext,
         IOptions<DocumentOptions> options)
@@ -96,7 +116,9 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
         // Load reference lookup dictionaries
         var headersDict = await _dbContext.ExpenseHeaders.AsNoTracking().ToDictionaryAsync(h => h.Id, h => h, ct);
-        var usersDict = await _dbContext.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Name ?? u.Email, ct);
+        var allUsers = await _dbContext.Users.AsNoTracking().ToListAsync(ct);
+        var usersDict = allUsers.ToDictionary(u => u.Id, u => u.Name ?? u.Email);
+        var masterUserIds = allUsers.Where(u => u.IsMasterAccountant()).Select(u => u.Id).ToHashSet();
         var banksDict = await _dbContext.Banks.AsNoTracking().ToDictionaryAsync(b => b.Id, b => b.BankName, ct);
         var accountsDict = await _dbContext.Accounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Name, ct);
         var suppliersDict = await _dbContext.Suppliers.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name, ct);
@@ -184,7 +206,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             });
         }
 
-        // 3. Transactions (Outgoing / Contra)
+        // 3. Transactions (Direct Treasury Movements: Contra & non-booking/non-mirror Outgoing)
         var txnQuery = _dbContext.Transactions.AsNoTracking().Where(t => t.TransactionType == FinancialTransactionType.Outgoing || t.TransactionType == FinancialTransactionType.Contra);
         if (statusFilter == "pending") txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Approved);
@@ -203,6 +225,21 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var txnList = await txnQuery.ToListAsync(ct);
         foreach (var txn in txnList)
         {
+            // Exclude booking-level supplier payments (individual entries) and mirror transactions
+            // already accounted for under Payment Vouchers (Expenses) or Supplier Settlements.
+            if (txn.TransactionType != FinancialTransactionType.Contra &&
+                txn.ReferenceType.HasValue &&
+                ExcludedTransactionReferenceTypes.Contains(txn.ReferenceType.Value))
+            {
+                continue;
+            }
+
+            // Approved view should only reflect Master Accountant approvals, not normal accountant auto-approvals.
+            if (isApprovedStatus && (!txn.ApprovedBy.HasValue || !masterUserIds.Contains(txn.ApprovedBy.Value)))
+            {
+                continue;
+            }
+
             string channel = txn.SourceBankId.HasValue && banksDict.TryGetValue(txn.SourceBankId.Value, out var bn) ? bn : (txn.SourceAccountId.HasValue && accountsDict.TryGetValue(txn.SourceAccountId.Value, out var an) ? an : txn.PaymentMethod.ToString());
             usersDict.TryGetValue(txn.CreatedBy, out var submitter);
 
@@ -319,6 +356,11 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             var svc = (sp.ServiceType ?? string.Empty).ToLowerInvariant();
             bool isTreasuryType = svc.Contains("credit") || svc.Contains("wallet") || svc.Contains("deposit");
             if (!isTreasuryType) continue;
+
+            if (isApprovedStatus && (!sp.ApprovedByUserId.HasValue || !masterUserIds.Contains(sp.ApprovedByUserId.Value)))
+            {
+                continue;
+            }
 
             string? supName = null;
             if (sp.SupplierId.HasValue) suppliersDict.TryGetValue(sp.SupplierId.Value, out supName);
