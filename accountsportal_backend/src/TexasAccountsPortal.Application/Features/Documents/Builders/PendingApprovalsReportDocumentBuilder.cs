@@ -65,9 +65,11 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         DateTime? end = q.TryGetValue("endDate", out var eStr) && DateTime.TryParse(eStr, out var eDt) ? eDt : null;
         bool approvedTodayOnly = q.TryGetValue("approvedToday", out var atStr) && (atStr == "true" || atStr == "1");
 
-        DateTime today = BahrainTime.Now.Date;
+        DateTime today = BahrainTime.Today;
+        bool isApprovedToday = approvedTodayOnly || statusFilter == "approved_today";
+        bool isApprovedStatus = isApprovedToday || statusFilter == "approved" || statusFilter == "approved_all";
 
-        if (approvedTodayOnly || statusFilter == "approved_today")
+        if (isApprovedToday)
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "APPROVED TODAY"));
             start = today;
@@ -77,7 +79,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "ALL STATUSES"));
         }
-        else if (statusFilter == "approved" || statusFilter == "approved_all")
+        else if (isApprovedStatus)
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "APPROVED"));
         }
@@ -88,6 +90,9 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
         if (start.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("From Date", start.Value.ToString("dd/MM/yyyy")));
         if (end.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("To Date", end.Value.ToString("dd/MM/yyyy")));
+
+        // DB timestamps are UTC while filters are Bahrain calendar dates (UTC+3).
+        var (startUtc, endUtc) = BahrainTime.GetUtcRange(start, end);
 
         // Load reference lookup dictionaries
         var headersDict = await _dbContext.ExpenseHeaders.AsNoTracking().ToDictionaryAsync(h => h.Id, h => h, ct);
@@ -102,10 +107,10 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // 1. PendingApprovals (Entity Registrations)
         var paQuery = _dbContext.PendingApprovals.AsNoTracking();
         if (statusFilter == "pending") paQuery = paQuery.Where(p => p.Status == "pending");
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") paQuery = paQuery.Where(p => p.Status == "approved");
-        
-        if (start.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) >= start.Value);
-        if (end.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) <= end.Value.AddDays(1).AddTicks(-1));
+        else if (isApprovedStatus) paQuery = paQuery.Where(p => p.Status == "approved");
+
+        if (startUtc.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) >= startUtc.Value);
+        if (endUtc.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) <= endUtc.Value);
 
         var paList = await paQuery.ToListAsync(ct);
         foreach (var pa in paList)
@@ -138,24 +143,38 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             });
         }
 
-        // 2. Expenses (Payment Vouchers)
+        // 2. Expenses (Payment Vouchers, excluding Contra transfers which appear in Transactions)
         var expQuery = _dbContext.Expenses.AsNoTracking();
         if (statusFilter == "pending") expQuery = expQuery.Where(e => e.Status == ExpenseStatus.PendingApproval);
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") expQuery = expQuery.Where(e => e.Status == ExpenseStatus.Approved || e.Status == ExpenseStatus.Posted);
+        else if (isApprovedStatus) expQuery = expQuery.Where(e => e.Status == ExpenseStatus.Approved || e.Status == ExpenseStatus.Posted);
 
-        if (start.HasValue) expQuery = expQuery.Where(e => e.ExpenseDate >= start.Value);
-        if (end.HasValue) expQuery = expQuery.Where(e => e.ExpenseDate <= end.Value.AddDays(1).AddTicks(-1));
+        if (isApprovedStatus)
+        {
+            if (startUtc.HasValue) expQuery = expQuery.Where(e => (e.ApprovedAt ?? e.CreatedAt) >= startUtc.Value);
+            if (endUtc.HasValue) expQuery = expQuery.Where(e => (e.ApprovedAt ?? e.CreatedAt) <= endUtc.Value);
+        }
+        else
+        {
+            if (startUtc.HasValue) expQuery = expQuery.Where(e => e.ExpenseDate >= startUtc.Value);
+            if (endUtc.HasValue) expQuery = expQuery.Where(e => e.ExpenseDate <= endUtc.Value);
+        }
 
         var expList = await expQuery.ToListAsync(ct);
         foreach (var exp in expList)
         {
             headersDict.TryGetValue(exp.ExpenseCategoryId, out var header);
+            if (header != null && (string.Equals(header.Category, "Contra", StringComparison.OrdinalIgnoreCase) ||
+                                   string.Equals(header.Name, "Internal Contra Transfer", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
             string catLabel = header != null ? $"{header.Name} ({header.Category})" : $"Category #{exp.ExpenseCategoryId}";
             usersDict.TryGetValue(exp.CreatedBy, out var submitter);
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = exp.ExpenseDate,
+                Date = isApprovedStatus ? (exp.ApprovedAt ?? exp.CreatedAt) : exp.ExpenseDate,
                 Category = "PAYMENT VOUCHER",
                 DocumentNo = exp.ExpenseNumber,
                 Party = catLabel,
@@ -168,10 +187,18 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // 3. Transactions (Outgoing / Contra)
         var txnQuery = _dbContext.Transactions.AsNoTracking().Where(t => t.TransactionType == FinancialTransactionType.Outgoing || t.TransactionType == FinancialTransactionType.Contra);
         if (statusFilter == "pending") txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Pending);
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Approved);
+        else if (isApprovedStatus) txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Approved);
 
-        if (start.HasValue) txnQuery = txnQuery.Where(t => t.CreatedAt >= start.Value);
-        if (end.HasValue) txnQuery = txnQuery.Where(t => t.CreatedAt <= end.Value.AddDays(1).AddTicks(-1));
+        if (isApprovedStatus)
+        {
+            if (startUtc.HasValue) txnQuery = txnQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= startUtc.Value);
+            if (endUtc.HasValue) txnQuery = txnQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) <= endUtc.Value);
+        }
+        else
+        {
+            if (startUtc.HasValue) txnQuery = txnQuery.Where(t => t.CreatedAt >= startUtc.Value);
+            if (endUtc.HasValue) txnQuery = txnQuery.Where(t => t.CreatedAt <= endUtc.Value);
+        }
 
         var txnList = await txnQuery.ToListAsync(ct);
         foreach (var txn in txnList)
@@ -181,7 +208,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = txn.CreatedAt,
+                Date = isApprovedStatus ? (txn.ApprovedAt ?? txn.CreatedAt) : txn.CreatedAt,
                 Category = $"{txn.TransactionType.ToString().ToUpperInvariant()} TRANSACTION",
                 DocumentNo = txn.DocumentNumber ?? $"TXN-{txn.Id}",
                 Party = channel,
@@ -194,10 +221,10 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // 4. Journals (Party Transfers)
         var jrnQuery = _dbContext.Journals.AsNoTracking();
         if (statusFilter == "pending") jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Pending);
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Approved);
+        else if (isApprovedStatus) jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Approved);
 
-        if (start.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) >= start.Value);
-        if (end.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) <= end.Value.AddDays(1).AddTicks(-1));
+        if (startUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) >= startUtc.Value);
+        if (endUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) <= endUtc.Value);
 
         var jrnList = await jrnQuery.ToListAsync(ct);
         foreach (var jrn in jrnList)
@@ -221,10 +248,10 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // 5. Purchase Returns
         var prQuery = _dbContext.PurchaseReturns.AsNoTracking();
         if (statusFilter == "pending") prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Pending);
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Approved);
+        else if (isApprovedStatus) prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Approved);
 
-        if (start.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= start.Value);
-        if (end.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= end.Value.AddDays(1).AddTicks(-1));
+        if (startUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value);
+        if (endUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value);
 
         var prList = await prQuery.ToListAsync(ct);
         foreach (var pr in prList)
@@ -247,10 +274,10 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // 6. Sales Returns
         var srQuery = _dbContext.SalesReturns.AsNoTracking();
         if (statusFilter == "pending") srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Pending);
-        else if (statusFilter == "approved" || statusFilter == "approved_all" || approvedTodayOnly || statusFilter == "approved_today") srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Approved);
+        else if (isApprovedStatus) srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Approved);
 
-        if (start.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= start.Value);
-        if (end.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= end.Value.AddDays(1).AddTicks(-1));
+        if (startUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= startUtc.Value);
+        if (endUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= endUtc.Value);
 
         var srList = await srQuery.ToListAsync(ct);
         foreach (var sr in srList)
@@ -266,6 +293,47 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Amount = sr.Amount,
                 SubmittedBy = submitter ?? $"Staff #{sr.RequestedByUserId}",
                 Status = sr.Status.ToString().ToUpperInvariant()
+            });
+        }
+
+        // 7. Treasury Supplier Settlements (Wallet Deposits & Credit Settlements with no booking reference)
+        var spQuery = _dbContext.SupplierPayments.AsNoTracking()
+            .Where(s => string.IsNullOrEmpty(s.ExternalReference));
+        if (statusFilter == "pending") spQuery = spQuery.Where(s => s.Status == FinancialTransactionStatus.Pending);
+        else if (isApprovedStatus) spQuery = spQuery.Where(s => s.Status == FinancialTransactionStatus.Approved);
+
+        if (isApprovedStatus)
+        {
+            if (startUtc.HasValue) spQuery = spQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) spQuery = spQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= endUtc.Value);
+        }
+        else
+        {
+            if (startUtc.HasValue) spQuery = spQuery.Where(s => s.RequestedAt >= startUtc.Value);
+            if (endUtc.HasValue) spQuery = spQuery.Where(s => s.RequestedAt <= endUtc.Value);
+        }
+
+        var spList = await spQuery.ToListAsync(ct);
+        foreach (var sp in spList)
+        {
+            var svc = (sp.ServiceType ?? string.Empty).ToLowerInvariant();
+            bool isTreasuryType = svc.Contains("credit") || svc.Contains("wallet") || svc.Contains("deposit");
+            if (!isTreasuryType) continue;
+
+            string? supName = null;
+            if (sp.SupplierId.HasValue) suppliersDict.TryGetValue(sp.SupplierId.Value, out supName);
+            supName ??= !string.IsNullOrWhiteSpace(sp.SupplierName) ? sp.SupplierName : (sp.SupplierId.HasValue ? $"Supplier #{sp.SupplierId.Value}" : "Walk-In Supplier");
+            usersDict.TryGetValue(sp.RequestedByUserId, out var submitter);
+
+            auditEntries.Add(new AuditRowItem
+            {
+                Date = isApprovedStatus ? (sp.ApprovedAt ?? sp.RequestedAt) : sp.RequestedAt,
+                Category = svc.Contains("credit") ? "SUPPLIER CREDIT SETTLEMENT" : "SUPPLIER WALLET DEPOSIT",
+                DocumentNo = sp.DocumentNumber ?? $"SP-{sp.Id}",
+                Party = supName,
+                Amount = sp.Amount,
+                SubmittedBy = submitter ?? $"Staff #{sp.RequestedByUserId}",
+                Status = sp.Status.ToString().ToUpperInvariant()
             });
         }
 
@@ -300,7 +368,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             model.Table.Rows.Add(new List<string>
             {
-                entry.Date.ToString("dd/MM/yyyy HH:mm"),
+                BahrainTime.ToBahrainTime(entry.Date).ToString("dd/MM/yyyy HH:mm"),
                 entry.Category,
                 entry.DocumentNo,
                 entry.Party,
