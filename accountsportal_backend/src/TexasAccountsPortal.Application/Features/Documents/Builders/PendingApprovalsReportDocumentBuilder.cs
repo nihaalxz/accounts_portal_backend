@@ -139,6 +139,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         {
             string entityType = pa.EntityType.ToUpperInvariant();
             string partyName = "N/A";
+            string paNote = "Entity registration request";
             try
             {
                 using var doc = JsonDocument.Parse(pa.PayloadJson);
@@ -150,6 +151,13 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 else if (root.TryGetProperty("BankName", out var bn1)) partyName = bn1.GetString() ?? partyName;
                 else if (root.TryGetProperty("bankName", out var bn2)) partyName = bn2.GetString() ?? partyName;
                 else if (root.TryGetProperty("FirstName", out var fn) && root.TryGetProperty("LastName", out var ln)) partyName = $"{fn.GetString()} {ln.GetString()}".Trim();
+
+                if (root.TryGetProperty("Description", out var desc1) && !string.IsNullOrWhiteSpace(desc1.GetString())) paNote = desc1.GetString()!.Trim();
+                else if (root.TryGetProperty("description", out var desc2) && !string.IsNullOrWhiteSpace(desc2.GetString())) paNote = desc2.GetString()!.Trim();
+                else if (root.TryGetProperty("Notes", out var notes1) && !string.IsNullOrWhiteSpace(notes1.GetString())) paNote = notes1.GetString()!.Trim();
+                else if (root.TryGetProperty("notes", out var notes2) && !string.IsNullOrWhiteSpace(notes2.GetString())) paNote = notes2.GetString()!.Trim();
+                else if (root.TryGetProperty("Note", out var note1) && !string.IsNullOrWhiteSpace(note1.GetString())) paNote = note1.GetString()!.Trim();
+                else if (root.TryGetProperty("note", out var note2) && !string.IsNullOrWhiteSpace(note2.GetString())) paNote = note2.GetString()!.Trim();
             }
             catch {}
 
@@ -159,6 +167,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = $"{entityType} REGISTRATION",
                 DocumentNo = pa.DocumentNumber ?? $"PA-{pa.Id}",
                 Party = partyName,
+                Description = paNote,
                 Amount = null,
                 SubmittedBy = pa.SubmittedByName,
                 Status = pa.Status.ToUpperInvariant()
@@ -193,6 +202,9 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             string catLabel = header != null ? $"{header.Name} ({header.Category})" : $"Category #{exp.ExpenseCategoryId}";
             usersDict.TryGetValue(exp.CreatedBy, out var submitter);
+            string expNote = !string.IsNullOrWhiteSpace(exp.Description) && !string.IsNullOrWhiteSpace(exp.Notes) && !string.Equals(exp.Description.Trim(), exp.Notes.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? $"{exp.Description.Trim()} ({exp.Notes.Trim()})"
+                : (!string.IsNullOrWhiteSpace(exp.Description) ? exp.Description.Trim() : (!string.IsNullOrWhiteSpace(exp.Notes) ? exp.Notes.Trim() : "—"));
 
             auditEntries.Add(new AuditRowItem
             {
@@ -200,6 +212,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = "PAYMENT VOUCHER",
                 DocumentNo = exp.ExpenseNumber,
                 Party = catLabel,
+                Description = expNote,
                 Amount = exp.Amount,
                 SubmittedBy = submitter ?? $"Staff #{exp.CreatedBy}",
                 Status = exp.Status.ToString().ToUpperInvariant()
@@ -249,6 +262,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = $"{txn.TransactionType.ToString().ToUpperInvariant()} TRANSACTION",
                 DocumentNo = txn.DocumentNumber ?? $"TXN-{txn.Id}",
                 Party = channel,
+                Description = !string.IsNullOrWhiteSpace(txn.Description) ? txn.Description.Trim() : "—",
                 Amount = txn.Amount,
                 SubmittedBy = submitter ?? $"Staff #{txn.CreatedBy}",
                 Status = txn.Status.ToString().ToUpperInvariant()
@@ -276,6 +290,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = "PARTY TRANSFER JOURNAL",
                 DocumentNo = jrn.JournalNumber,
                 Party = $"{debitName} → {creditName}",
+                Description = !string.IsNullOrWhiteSpace(jrn.Note) ? jrn.Note.Trim() : (!string.IsNullOrWhiteSpace(jrn.TransferReference) ? jrn.TransferReference.Trim() : "—"),
                 Amount = jrn.Amount,
                 SubmittedBy = submitter,
                 Status = jrn.Status.ToString().ToUpperInvariant()
@@ -302,6 +317,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = "PURCHASE RETURN",
                 DocumentNo = pr.DocumentNumber ?? $"PR-{pr.Id}",
                 Party = supName ?? $"Supplier #{pr.SupplierId}",
+                Description = !string.IsNullOrWhiteSpace(pr.Reason) ? pr.Reason.Trim() : (!string.IsNullOrWhiteSpace(pr.OriginalPurchaseReference) ? pr.OriginalPurchaseReference.Trim() : "—"),
                 Amount = pr.Amount,
                 SubmittedBy = submitter ?? $"Staff #{pr.RequestedByUserId}",
                 Status = pr.Status.ToString().ToUpperInvariant()
@@ -327,6 +343,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = "SALES RETURN",
                 DocumentNo = sr.DocumentNumber ?? $"SR-{sr.Id}",
                 Party = $"{sr.RecipientType} #{sr.RecipientId}",
+                Description = !string.IsNullOrWhiteSpace(sr.Reason) ? sr.Reason.Trim() : (!string.IsNullOrWhiteSpace(sr.OriginalSaleReference) ? sr.OriginalSaleReference.Trim() : "—"),
                 Amount = sr.Amount,
                 SubmittedBy = submitter ?? $"Staff #{sr.RequestedByUserId}",
                 Status = sr.Status.ToString().ToUpperInvariant()
@@ -373,6 +390,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = svc.Contains("credit") ? "SUPPLIER CREDIT SETTLEMENT" : "SUPPLIER WALLET DEPOSIT",
                 DocumentNo = sp.DocumentNumber ?? $"SP-{sp.Id}",
                 Party = supName,
+                Description = !string.IsNullOrWhiteSpace(sp.Description) ? sp.Description.Trim() : (!string.IsNullOrWhiteSpace(sp.ReferenceNumber) ? $"Ref: {sp.ReferenceNumber.Trim()}" : "—"),
                 Amount = sp.Amount,
                 SubmittedBy = submitter ?? $"Staff #{sp.RequestedByUserId}",
                 Status = sp.Status.ToString().ToUpperInvariant()
@@ -387,13 +405,14 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         // Table Definition
         model.Table.Columns = new List<DocumentColumn>
         {
-            new() { Header = "DATE", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Center },
-            new() { Header = "CATEGORY / TYPE", RelativeWidth = 1.8f, IsBold = true },
-            new() { Header = "REF / DOC #", RelativeWidth = 1.4f, IsMonoFont = true },
-            new() { Header = "PARTY / BENEFICIARY", RelativeWidth = 2.4f },
-            new() { Header = "AMOUNT (BHD)", RelativeWidth = 1.3f, Alignment = ColumnAlignment.Right, IsBold = true },
-            new() { Header = "SUBMITTED BY", RelativeWidth = 1.5f },
-            new() { Header = "STATUS", RelativeWidth = 1.5f, Alignment = ColumnAlignment.Center }
+            new() { Header = "DATE", RelativeWidth = 1.05f, Alignment = ColumnAlignment.Center },
+            new() { Header = "CATEGORY / TYPE", RelativeWidth = 1.55f, IsBold = true },
+            new() { Header = "REF / DOC #", RelativeWidth = 1.25f, IsMonoFont = true },
+            new() { Header = "PARTY / BENEFICIARY", RelativeWidth = 1.85f },
+            new() { Header = "DESCRIPTION / NOTE", RelativeWidth = 2.35f },
+            new() { Header = "AMOUNT (BHD)", RelativeWidth = 1.15f, Alignment = ColumnAlignment.Right, IsBold = true },
+            new() { Header = "SUBMITTED BY", RelativeWidth = 1.25f },
+            new() { Header = "STATUS", RelativeWidth = 1.05f, Alignment = ColumnAlignment.Center }
         };
 
         foreach (var entry in sortedEntries)
@@ -414,6 +433,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 entry.Category,
                 entry.DocumentNo,
                 entry.Party,
+                entry.Description,
                 entry.Amount.HasValue ? entry.Amount.Value.ToString("0.000") : "—",
                 entry.SubmittedBy,
                 displayStatus
@@ -425,6 +445,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             "SUMMARY",
             $"{sortedEntries.Count} Record(s)",
             "Total Movements",
+            "—",
             "—",
             $"{totalFinancialAmount:0.000}",
             "—",
@@ -440,6 +461,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         public string Category { get; set; } = string.Empty;
         public string DocumentNo { get; set; } = string.Empty;
         public string Party { get; set; } = string.Empty;
+        public string Description { get; set; } = "—";
         public decimal? Amount { get; set; }
         public string SubmittedBy { get; set; } = string.Empty;
         public string Status { get; set; } = string.Empty;
