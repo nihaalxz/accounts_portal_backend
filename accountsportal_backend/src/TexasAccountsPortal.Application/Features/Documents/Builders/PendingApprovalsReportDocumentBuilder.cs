@@ -402,6 +402,8 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
         decimal totalFinancialAmount = sortedEntries.Where(e => e.Amount.HasValue).Sum(e => e.Amount!.Value);
 
+        bool includeStatusColumn = !isApprovedStatus;
+
         // Table Definition
         model.Table.Columns = new List<DocumentColumn>
         {
@@ -411,23 +413,16 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             new() { Header = "PARTY / BENEFICIARY", RelativeWidth = 1.85f },
             new() { Header = "DESCRIPTION / NOTE", RelativeWidth = 2.35f },
             new() { Header = "AMOUNT (BHD)", RelativeWidth = 1.15f, Alignment = ColumnAlignment.Right, IsBold = true },
-            new() { Header = "SUBMITTED BY", RelativeWidth = 1.25f },
-            new() { Header = "STATUS", RelativeWidth = 1.05f, Alignment = ColumnAlignment.Center }
+            new() { Header = "SUBMITTED BY", RelativeWidth = 1.25f }
         };
+        if (includeStatusColumn)
+        {
+            model.Table.Columns.Add(new() { Header = "STATUS", RelativeWidth = 1.05f, Alignment = ColumnAlignment.Center });
+        }
 
         foreach (var entry in sortedEntries)
         {
-            string displayStatus = entry.Status switch
-            {
-                "PENDINGAPPROVAL" => "PENDING",
-                "PENDING" => "PENDING",
-                "APPROVED" => "APPROVED",
-                "POSTED" => "POSTED",
-                "REJECTED" => "REJECTED",
-                _ => entry.Status
-            };
-
-            model.Table.Rows.Add(new List<string>
+            var row = new List<string>
             {
                 BahrainTime.ToBahrainTime(entry.Date).ToString("dd/MM/yyyy HH:mm"),
                 entry.Category,
@@ -435,9 +430,24 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 entry.Party,
                 entry.Description,
                 entry.Amount.HasValue ? entry.Amount.Value.ToString("0.000") : "—",
-                entry.SubmittedBy,
-                displayStatus
-            });
+                entry.SubmittedBy
+            };
+
+            if (includeStatusColumn)
+            {
+                string displayStatus = entry.Status switch
+                {
+                    "PENDINGAPPROVAL" => "PENDING",
+                    "PENDING" => "PENDING",
+                    "APPROVED" => "APPROVED",
+                    "POSTED" => "POSTED",
+                    "REJECTED" => "REJECTED",
+                    _ => entry.Status
+                };
+                row.Add(displayStatus);
+            }
+
+            model.Table.Rows.Add(row);
         }
 
         model.Table.TotalRow = new List<string>
@@ -448,9 +458,12 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             "—",
             "—",
             $"{totalFinancialAmount:0.000}",
-            "—",
             "—"
         };
+        if (includeStatusColumn)
+        {
+            model.Table.TotalRow.Add("—");
+        }
 
         return model;
     }
