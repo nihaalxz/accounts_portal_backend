@@ -89,6 +89,42 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(items);
         }
 
+        [HttpGet("{id:long}")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<PendingApprovalResponse>> GetById(long id, CancellationToken ct = default)
+        {
+            var item = await _dbContext.PendingApprovals
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == id, ct);
+
+            if (item == null)
+            {
+                return NotFound(new { Message = $"Pending approval request #{id} not found." });
+            }
+
+            var userId = GetCurrentUserId();
+            var roleClaim = User.FindFirst("UserType")?.Value
+                         ?? User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value
+                         ?? string.Empty;
+            var isMaster = roleClaim.Replace(" ", "_").Equals("master_accountant", StringComparison.OrdinalIgnoreCase);
+
+            if (!isMaster && item.SubmittedByUserId != userId)
+            {
+                return Forbid();
+            }
+
+            return Ok(new PendingApprovalResponse(
+                item.Id,
+                item.EntityType,
+                item.PayloadJson,
+                item.SubmittedByName,
+                item.SubmittedByUserId,
+                item.SubmittedAt,
+                item.Status,
+                item.ReviewedByName,
+                item.ReviewedAt));
+        }
+
         // ── POST /api/pending-approvals ──────────────────────────────────────
         // Any accountant submits a pending request.
         [HttpPost]

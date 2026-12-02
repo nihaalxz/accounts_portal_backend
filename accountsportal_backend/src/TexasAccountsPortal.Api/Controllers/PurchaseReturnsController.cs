@@ -40,6 +40,18 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(response);
         }
 
+        [HttpGet("{id:long}")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<PurchaseReturnResponse>> GetPurchaseReturnById(long id, CancellationToken ct = default)
+        {
+            var response = await _settlementService.GetPurchaseReturnByIdAsync(id, ct);
+            if (response == null)
+            {
+                return NotFound(new { Message = $"Purchase return #{id} not found." });
+            }
+            return Ok(response);
+        }
+
         [HttpPost]
         [Authorize(Policy = "RequireAccountant")]
         public async Task<ActionResult<PurchaseReturnResponse>> Post([FromBody] CreatePurchaseReturnRequest request)

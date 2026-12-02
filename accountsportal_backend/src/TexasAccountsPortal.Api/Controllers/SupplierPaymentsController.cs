@@ -46,6 +46,18 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(response);
         }
 
+        [HttpGet("{id:long}")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<SupplierPaymentResponse>> GetSupplierPaymentById(long id, CancellationToken ct = default)
+        {
+            var response = await _settlementService.GetSupplierPaymentByIdAsync(id, ct);
+            if (response == null)
+            {
+                return NotFound(new { Message = $"Supplier payment #{id} not found." });
+            }
+            return Ok(response);
+        }
+
         [HttpGet("pending-count")]
         [Authorize(Policy = "RequireAccountant")]
         public async Task<IActionResult> GetPendingSupplierPaymentsCount(CancellationToken ct)

@@ -32,13 +32,25 @@ namespace TexasAccountsPortal.Application.Interfaces
             long? supplierId,
             CancellationToken cancellationToken);
 
+        Task<SupplierPaymentResponse?> GetSupplierPaymentByIdAsync(
+            long id,
+            CancellationToken cancellationToken);
+
         Task<IEnumerable<PurchaseReturnResponse>> GetPurchaseReturnsAsync(
             string? status,
             long? supplierId,
             CancellationToken cancellationToken);
 
+        Task<PurchaseReturnResponse?> GetPurchaseReturnByIdAsync(
+            long id,
+            CancellationToken cancellationToken);
+
         Task<IEnumerable<SalesReturnResponse>> GetSalesReturnsAsync(
             string? status,
+            CancellationToken cancellationToken);
+
+        Task<SalesReturnResponse?> GetSalesReturnByIdAsync(
+            long id,
             CancellationToken cancellationToken);
     }
 }

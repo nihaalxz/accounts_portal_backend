@@ -111,6 +111,98 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null));
         }
 
+        private Task<string?> ResolveUserNameAsync(long userId, CancellationToken cancellationToken) =>
+            _dbContext.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => u.Name)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        public async Task<SupplierPaymentResponse?> GetSupplierPaymentByIdAsync(
+            long id,
+            CancellationToken cancellationToken)
+        {
+            var payment = await _dbContext.SupplierPayments
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+            if (payment == null) return null;
+
+            var creatorName = await ResolveUserNameAsync(payment.RequestedByUserId, cancellationToken);
+            string? bankName = payment.SourceBankId.HasValue
+                ? await _dbContext.Banks.AsNoTracking().Where(b => b.Id == payment.SourceBankId.Value).Select(b => b.BankName).FirstOrDefaultAsync(cancellationToken)
+                : null;
+            string? accountName = payment.SourceAccountId.HasValue
+                ? await _dbContext.Accounts.AsNoTracking().Where(a => a.Id == payment.SourceAccountId.Value).Select(a => a.Name).FirstOrDefaultAsync(cancellationToken)
+                : null;
+            string? supplierName = !string.IsNullOrWhiteSpace(payment.SupplierName)
+                ? payment.SupplierName
+                : (payment.SupplierId.HasValue
+                    ? await _dbContext.Suppliers.AsNoTracking().Where(s => s.Id == payment.SupplierId.Value).Select(s => s.Name).FirstOrDefaultAsync(cancellationToken)
+                    : null);
+
+            return new SupplierPaymentResponse(
+                payment.Id,
+                payment.SupplierId,
+                payment.Amount,
+                payment.Currency,
+                payment.PaymentMethod.ToString(),
+                payment.SourceType,
+                payment.SourceBankId,
+                payment.SourceAccountId,
+                payment.ReferenceNumber,
+                payment.ExternalReference,
+                payment.Description,
+                payment.Status.ToString(),
+                payment.RequestedByUserId,
+                payment.RequestedAt,
+                payment.ApprovedByUserId,
+                payment.ApprovedAt,
+                payment.RejectedByUserId,
+                payment.RejectedAt,
+                payment.RejectionReason,
+                payment.CorrelationId,
+                payment.CreatedAt,
+                payment.UpdatedAt,
+                payment.RowVersion != null ? Convert.ToBase64String(payment.RowVersion) : null,
+                RequestedByName: creatorName,
+                SourceBankName: bankName,
+                SourceAccountName: accountName,
+                ServiceType: payment.ServiceType,
+                DocumentNumber: payment.DocumentNumber,
+                IsWalkIn: payment.IsWalkIn,
+                SupplierName: supplierName
+            );
+        }
+
+        public async Task<PurchaseReturnResponse?> GetPurchaseReturnByIdAsync(
+            long id,
+            CancellationToken cancellationToken)
+        {
+            var pr = await _dbContext.PurchaseReturns
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+            if (pr == null) return null;
+
+            var creatorName = await ResolveUserNameAsync(pr.RequestedByUserId, cancellationToken);
+            return MapToPurchaseResponse(pr, creatorName);
+        }
+
+        public async Task<SalesReturnResponse?> GetSalesReturnByIdAsync(
+            long id,
+            CancellationToken cancellationToken)
+        {
+            var sr = await _dbContext.SalesReturns
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+            if (sr == null) return null;
+
+            var creatorName = await ResolveUserNameAsync(sr.RequestedByUserId, cancellationToken);
+            return MapToSalesResponse(sr, creatorName);
+        }
+
         public async Task<SupplierPaymentResponse> PostSupplierPaymentAsync(
             CreateSupplierPaymentRequest request,
             long createdBy,
