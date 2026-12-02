@@ -296,11 +296,7 @@ public class GenericDocumentPdfDocument : IDocument
 
                 row.RelativeItem().Column(sigCol =>
                 {
-                    sigCol.Item().AlignRight().Column(innerSig =>
-                    {
-                        innerSig.Item().Width(110).LineHorizontal(0.5f).LineColor("#94a3b8");
-                        innerSig.Item().PaddingTop(2).AlignCenter().Text("Authorized Accountant Signature").FontSize(7.5f).FontColor("#64748b");
-                    });
+                    sigCol.Item().PaddingTop(6).AlignRight().Text("This is computer generated document no signature required").Italic().FontSize(7.5f).FontColor("#64748b");
                 });
             });
         });
