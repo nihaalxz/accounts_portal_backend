@@ -26,6 +26,11 @@ namespace TexasAccountsPortal.Contracts.Payroll
         string? Remarks
     );
 
+    public record UpdateSalaryProfileStatusRequest(
+        string Status, // "Active" | "Inactive"
+        string? Remarks = null
+    );
+
     public record SalaryProfileResponse(
         long Id,
         string PortalType,

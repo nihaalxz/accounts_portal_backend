@@ -699,6 +699,29 @@ namespace TexasAccountsPortal.Infrastructure.Services
             response.EnsureSuccessStatusCode();
         }
 
+        public async Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
+        {
+            using var content = new MultipartFormDataContent();
+            using var fileContent = new StreamContent(fileStream);
+            fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType);
+            content.Add(fileContent, "visaDocument", fileName);
+
+            var response = await _httpClient.PostAsync($"api/internal/operations/sales-visa/applications/{id}/visa-document", content, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(body) ? $"Sales Portal returned {(int)response.StatusCode}" : body);
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(cancellationToken: cancellationToken);
+            if (payload.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                payload.TryGetProperty("visaDocument", out var docProp))
+            {
+                return docProp.GetString();
+            }
+            return null;
+        }
+
         public async Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default)
         {
             var payload = new { status = status, paymentReference = paymentReference, bankName = bankName };

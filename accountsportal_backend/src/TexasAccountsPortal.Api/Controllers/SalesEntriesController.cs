@@ -144,6 +144,44 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(result);
         }
 
+        [HttpPost("visa/{idOrDoc}/visa-document")]
+        [HttpPost("visas/{idOrDoc}/visa-document")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UploadVisaDocument(
+            string idOrDoc,
+            [FromForm] Microsoft.AspNetCore.Http.IFormFile? file,
+            [FromForm] Microsoft.AspNetCore.Http.IFormFile? visaDocument,
+            CancellationToken ct)
+        {
+            var uploadFile = file ?? visaDocument;
+            if (uploadFile == null || uploadFile.Length == 0)
+            {
+                return BadRequest(new { Message = "Please select a Visa Document file to upload." });
+            }
+
+            try
+            {
+                var id = await ResolveBookingIdAsync("visa", idOrDoc, ct);
+                if (!id.HasValue) return NotFound(new { Message = "Visa application not found." });
+
+                await using var stream = uploadFile.OpenReadStream();
+                var path = await _salesEntriesService.UploadVisaDocumentAsync(
+                    id.Value,
+                    stream,
+                    uploadFile.FileName,
+                    uploadFile.ContentType,
+                    GetCurrentUserId(),
+                    ct);
+
+                return Ok(new { Success = true, Id = id.Value, VisaDocument = path });
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                return BadRequest(new { Message = msg });
+            }
+        }
+
         [HttpGet("visa/{idOrDoc}")]
         [HttpGet("visas/{idOrDoc}")]
         public async Task<ActionResult<SalesEntryDetailResponse<VisaApplicationDetailResponse>>> GetVisaDetail(string idOrDoc, CancellationToken ct)

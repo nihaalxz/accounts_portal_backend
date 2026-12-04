@@ -96,6 +96,32 @@ namespace TexasAccountsPortal.Api.Controllers
         }
 
         /// <summary>
+        /// PUT /api/payroll/profiles/{id}/status
+        /// Activates or deactivates an existing salary profile without deleting historical payouts.
+        /// </summary>
+        [HttpPut("profiles/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<SalaryProfileResponse>> UpdateSalaryProfileStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateSalaryProfileStatusRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var updated = await _payrollService.UpdateSalaryProfileStatusAsync(id, request, GetCurrentUserId(), ct);
+                return Ok(updated);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
         /// GET /api/payroll/profiles/{id}/revisions
         /// Returns revision history for a salary profile.
         /// </summary>
@@ -192,7 +218,7 @@ namespace TexasAccountsPortal.Api.Controllers
         [HttpGet("wallets")]
         public async Task<ActionResult<StaffWalletsDashboardResponse>> GetStaffWallets(
             [FromQuery] string? portalType = null,
-            [FromQuery] string? status = null,
+            [FromQuery] string? status = "Active",
             CancellationToken ct = default)
         {
             var result = await _payrollService.GetStaffWalletsAsync(portalType, status, ct);

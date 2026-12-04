@@ -11,6 +11,7 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<SalaryProfileResponse?> GetSalaryProfileByIdAsync(long id, CancellationToken ct = default);
         Task<SalaryProfileResponse> CreateSalaryProfileAsync(CreateSalaryProfileRequest request, CancellationToken ct = default);
         Task<SalaryProfileResponse> UpdateSalaryProfileAsync(long id, UpdateSalaryProfileRequest request, long changedByUserId, CancellationToken ct = default);
+        Task<SalaryProfileResponse> UpdateSalaryProfileStatusAsync(long id, UpdateSalaryProfileStatusRequest request, long actionUserId, CancellationToken ct = default);
         Task<IEnumerable<SalaryRevisionResponse>> GetSalaryRevisionsAsync(long salaryProfileId, CancellationToken ct = default);
 
         Task<IEnumerable<SalaryPaymentResponse>> GetSalaryPaymentsAsync(string? status = null, int? month = null, int? year = null, string? portalType = null, CancellationToken ct = default);

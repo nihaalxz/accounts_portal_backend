@@ -295,6 +295,43 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return (await GetSalaryProfileByIdAsync(profile.Id, ct))!;
         }
 
+        public async Task<SalaryProfileResponse> UpdateSalaryProfileStatusAsync(long id, UpdateSalaryProfileStatusRequest request, long actionUserId, CancellationToken ct = default)
+        {
+            var profile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (profile == null)
+            {
+                throw new KeyNotFoundException($"Salary profile #{id} not found.");
+            }
+
+            var rawStatus = request.Status?.Trim();
+            string normalizedStatus;
+            if (string.Equals(rawStatus, "Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedStatus = "Inactive";
+                profile.EffectiveTo = DateTime.UtcNow;
+            }
+            else if (string.Equals(rawStatus, "Active", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedStatus = "Active";
+                profile.EffectiveTo = null;
+            }
+            else
+            {
+                throw new InvalidOperationException("Invalid status. Supported values: 'Active', 'Inactive'.");
+            }
+
+            profile.Status = normalizedStatus;
+            if (!string.IsNullOrWhiteSpace(request.Remarks))
+            {
+                profile.Remarks = request.Remarks.Trim();
+            }
+            profile.UpdatedAt = DateTime.UtcNow;
+
+            await _dbContext.SaveChangesAsync(ct);
+
+            return (await GetSalaryProfileByIdAsync(profile.Id, ct))!;
+        }
+
         public async Task<IEnumerable<SalaryRevisionResponse>> GetSalaryRevisionsAsync(long salaryProfileId, CancellationToken ct = default)
         {
             var revisions = await _dbContext.SalaryRevisions
@@ -1154,7 +1191,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             string? transactionType = null,
             CancellationToken ct = default)
         {
-            var dashboard = await GetStaffWalletsAsync(ct: ct);
+            var dashboard = await GetStaffWalletsAsync(status: "all", ct: ct);
             var summary = dashboard.Wallets.FirstOrDefault(w => w.SalaryProfileId == salaryProfileId);
             if (summary == null) return null;
 

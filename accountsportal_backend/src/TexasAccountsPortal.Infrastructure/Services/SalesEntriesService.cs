@@ -1716,6 +1716,26 @@ namespace TexasAccountsPortal.Infrastructure.Services
             await _salesPortalClient.UpdateBookingOperationClosedAsync(serviceType, id, operationClosed, ct);
         }
 
+        public async Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, long currentUserId, CancellationToken ct = default)
+        {
+            var visa = await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct);
+            if (visa == null)
+            {
+                throw new InvalidOperationException($"Visa application #{id} was not found.");
+            }
+            if (visa.IsDealClosed)
+            {
+                throw new InvalidOperationException("Cannot upload visa document on a closed deal.");
+            }
+            var normStatus = (visa.ProcessingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace("_", " ");
+            if (normStatus != "approved")
+            {
+                throw new InvalidOperationException($"Visa document upload is only enabled when status is Approved (current: {visa.ProcessingStatus}).");
+            }
+
+            return await _salesPortalClient.UploadVisaDocumentAsync(id, fileStream, fileName, contentType, ct);
+        }
+
         private async Task<bool> GetBookingIsDealClosedAsync(string serviceType, long id, CancellationToken ct)
         {
             try
