@@ -1736,6 +1736,47 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return await _salesPortalClient.UploadVisaDocumentAsync(id, fileStream, fileName, contentType, ct);
         }
 
+        public async Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
+            long id,
+            System.IO.Stream? rejectionDocStream,
+            string? rejectionDocFileName,
+            string? rejectionDocContentType,
+            string? note,
+            string? refundNote,
+            decimal rejectionFee,
+            decimal? payableAmount,
+            long currentUserId,
+            CancellationToken ct = default)
+        {
+            if (rejectionFee < 0m)
+                throw new InvalidOperationException("Rejection fee cannot be negative.");
+            if (payableAmount.HasValue && payableAmount.Value < 0m)
+                throw new InvalidOperationException("Payable sale amount cannot be negative.");
+
+            var visa = await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct);
+            if (visa == null)
+                throw new InvalidOperationException($"Visa application #{id} was not found.");
+            if (visa.IsDealClosed)
+                throw new InvalidOperationException("Cannot finalize rejection on a closed deal.");
+
+            var normStatus = (visa.ProcessingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace("_", " ");
+            if (normStatus != "reject pending" && normStatus != "operator work complete")
+                throw new InvalidOperationException($"Visa rejection can only be finalized while status is Reject Pending (current: {visa.ProcessingStatus}).");
+
+            var effectiveNote = !string.IsNullOrWhiteSpace(note) ? note.Trim() : visa.RejectionNote;
+            return await _salesPortalClient.FinalizeVisaRejectionAsync(
+                id,
+                rejectionDocStream,
+                rejectionDocFileName,
+                rejectionDocContentType,
+                effectiveNote,
+                refundNote,
+                rejectionFee,
+                payableAmount,
+                currentUserId,
+                ct);
+        }
+
         private async Task<bool> GetBookingIsDealClosedAsync(string serviceType, long id, CancellationToken ct)
         {
             try

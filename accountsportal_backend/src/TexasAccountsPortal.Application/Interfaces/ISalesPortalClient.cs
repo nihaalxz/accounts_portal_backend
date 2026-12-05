@@ -64,6 +64,18 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, CancellationToken cancellationToken = default);
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>(null);
+        Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
+            long id,
+            System.IO.Stream? rejectionDocStream,
+            string? rejectionDocFileName,
+            string? rejectionDocContentType,
+            string? note,
+            string? refundNote,
+            decimal rejectionFee,
+            decimal? payableAmount,
+            long processedBy,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new FinalizeVisaRejectionResult(false, id, "not_implemented", 0m, 0m, rejectionFee, 0m, 0m, 0m, "Not implemented"));
         Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default);
         Task SyncUserAsync(string name, string email, string? password, string userType, bool isActive, CancellationToken cancellationToken);
         Task<System.Collections.Generic.IEnumerable<SalesUserResponse>> GetSalesUsersAsync(CancellationToken cancellationToken);
@@ -132,5 +144,18 @@ namespace TexasAccountsPortal.Application.Interfaces
             ProfitTarget = profitTarget;
         }
     }
+
+    public record FinalizeVisaRejectionResult(
+        bool Success,
+        long VisaId,
+        string Status,
+        decimal PayableAmount,
+        decimal GovernmentFeesPaid,
+        decimal RejectionFee,
+        decimal BalanceAdjustment,
+        decimal PreviousBalance,
+        decimal NewBalance,
+        string? ErrorMessage = null
+    );
 }
 

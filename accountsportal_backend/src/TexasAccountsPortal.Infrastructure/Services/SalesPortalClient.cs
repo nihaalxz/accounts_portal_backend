@@ -722,6 +722,47 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return null;
         }
 
+        public async Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
+            long id,
+            System.IO.Stream? rejectionDocStream,
+            string? rejectionDocFileName,
+            string? rejectionDocContentType,
+            string? note,
+            string? refundNote,
+            decimal rejectionFee,
+            decimal? payableAmount,
+            long processedBy,
+            CancellationToken cancellationToken = default)
+        {
+            using var content = new MultipartFormDataContent();
+            content.Add(new StringContent(processedBy.ToString()), "processedBy");
+            if (!string.IsNullOrWhiteSpace(note))
+                content.Add(new StringContent(note), "descNote");
+            if (!string.IsNullOrWhiteSpace(refundNote))
+                content.Add(new StringContent(refundNote), "refundNote");
+            content.Add(new StringContent(rejectionFee.ToString(System.Globalization.CultureInfo.InvariantCulture)), "rejectionFee");
+            if (payableAmount.HasValue)
+                content.Add(new StringContent(payableAmount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), "payableAmount");
+
+            if (rejectionDocStream != null && !string.IsNullOrWhiteSpace(rejectionDocFileName))
+            {
+                var fileContent = new StreamContent(rejectionDocStream);
+                fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    string.IsNullOrWhiteSpace(rejectionDocContentType) ? "application/octet-stream" : rejectionDocContentType);
+                content.Add(fileContent, "rejectionDocument", rejectionDocFileName);
+            }
+
+            var response = await _httpClient.PostAsync($"api/internal/operations/sales-visa/applications/{id}/reject", content, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(ExtractErrorMessage(body) ?? $"Sales Portal returned {(int)response.StatusCode}");
+            }
+
+            var result = await response.Content.ReadFromJsonAsync<FinalizeVisaRejectionResult>(JsonOptions, cancellationToken: cancellationToken);
+            return result ?? new FinalizeVisaRejectionResult(true, id, "rejected", payableAmount ?? 0m, 0m, rejectionFee, 0m, 0m, 0m);
+        }
+
         public async Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default)
         {
             var payload = new { status = status, paymentReference = paymentReference, bankName = bankName };

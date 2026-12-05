@@ -182,6 +182,59 @@ namespace TexasAccountsPortal.Api.Controllers
             }
         }
 
+        [HttpPost("visa/{idOrDoc}/finalize-rejection")]
+        [HttpPost("visas/{idOrDoc}/finalize-rejection")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> FinalizeVisaRejection(
+            string idOrDoc,
+            [FromForm] Microsoft.AspNetCore.Http.IFormFile? rejectionDocument,
+            [FromForm] Microsoft.AspNetCore.Http.IFormFile? rejection_document,
+            [FromForm] Microsoft.AspNetCore.Http.IFormFile? file,
+            [FromForm] string? descNote,
+            [FromForm] string? desc_note,
+            [FromForm] string? refundNote,
+            [FromForm] string? refund_note,
+            [FromForm] decimal? rejectionFee,
+            [FromForm] decimal? rejection_fee,
+            [FromForm] decimal? payableAmount,
+            [FromForm] decimal? payable_amount,
+            CancellationToken ct)
+        {
+            try
+            {
+                var id = await ResolveBookingIdAsync("visa", idOrDoc, ct);
+                if (!id.HasValue) return NotFound(new { Message = "Visa application not found." });
+
+                var docFile = rejectionDocument ?? rejection_document ?? file;
+                System.IO.Stream? stream = docFile != null && docFile.Length > 0 ? docFile.OpenReadStream() : null;
+                await using var _ = stream;
+
+                var note = !string.IsNullOrWhiteSpace(descNote) ? descNote : desc_note;
+                var refNote = !string.IsNullOrWhiteSpace(refundNote) ? refundNote : refund_note;
+                var rejFee = rejectionFee ?? rejection_fee ?? 0m;
+                var payAmt = payableAmount ?? payable_amount;
+
+                var result = await _salesEntriesService.FinalizeVisaRejectionAsync(
+                    id.Value,
+                    stream,
+                    docFile?.FileName,
+                    docFile?.ContentType,
+                    note,
+                    refNote,
+                    rejFee,
+                    payAmt,
+                    GetCurrentUserId(),
+                    ct);
+
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                return BadRequest(new { Message = msg });
+            }
+        }
+
         [HttpGet("visa/{idOrDoc}")]
         [HttpGet("visas/{idOrDoc}")]
         public async Task<ActionResult<SalesEntryDetailResponse<VisaApplicationDetailResponse>>> GetVisaDetail(string idOrDoc, CancellationToken ct)

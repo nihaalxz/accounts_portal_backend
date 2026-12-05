@@ -256,17 +256,19 @@ namespace TexasAccountsPortal.Infrastructure.Services
             {
                 var sType = response.ServiceType;
                 var extRef = response.ExternalReference;
-                _ = Task.Run(async () =>
+                try
                 {
-                    try
+                    using var notifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    var notifyTask = _salesPortalClient.NotifySupplierPaymentApprovedAsync(sType, extRef, notifyCts.Token);
+                    if (notifyTask != null)
                     {
-                        await _salesPortalClient.NotifySupplierPaymentApprovedAsync(sType, extRef, CancellationToken.None);
+                        await notifyTask;
                     }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"[SettlementApprovalService] Error notifying Sales Portal of approved supplier payment {paymentId}: {ex.Message}");
-                    }
-                });
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SettlementApprovalService] Error notifying Sales Portal of approved supplier payment {paymentId}: {ex.Message}");
+                }
             }
 
             return response;

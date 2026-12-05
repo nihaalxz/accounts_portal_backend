@@ -561,7 +561,7 @@ namespace TexasAccountsPortal.Api.Controllers
 
                 foreach (var p in request.Payments)
                 {
-                    if (p.Amount <= 0) continue;
+                    if (p.Amount < 0) continue;
 
                     TexasAccountsPortal.Domain.Entities.Supplier? supplier = null;
                     if (p.SupplierId > 0)

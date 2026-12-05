@@ -47,6 +47,18 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, long userId, bool isMasterAccountant, CancellationToken ct);
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, long currentUserId, CancellationToken ct = default)
             => Task.FromResult<string?>(null);
+        Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
+            long id,
+            System.IO.Stream? rejectionDocStream,
+            string? rejectionDocFileName,
+            string? rejectionDocContentType,
+            string? note,
+            string? refundNote,
+            decimal rejectionFee,
+            decimal? payableAmount,
+            long currentUserId,
+            CancellationToken ct = default)
+            => Task.FromResult(new FinalizeVisaRejectionResult(false, id, "not_implemented", 0m, 0m, rejectionFee, 0m, 0m, 0m, "Not implemented"));
         Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, string? referenceId, CancellationToken ct);
         Task<ReceiptDetailResponse> CreateReceiptAsync(CreateAccountsReceiptRequest request, long currentUserId, CancellationToken ct = default);
         Task<AccountsReceiptSummaryDto> RetryAccountsReceiptSyncAsync(long id, long currentUserId, CancellationToken ct = default);
