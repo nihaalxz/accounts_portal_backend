@@ -97,7 +97,7 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 20)
         {
-            pageSize = Math.Clamp(pageSize, 1, 1000);
+            pageSize = Math.Clamp(pageSize, 1, 5000);
             page = Math.Max(1, page);
 
             var query = _dbContext.Transactions
@@ -116,6 +116,7 @@ namespace TexasAccountsPortal.Api.Controllers
 
             var rawItems = await query
                 .OrderByDescending(t => t.CreatedAt)
+                .ThenByDescending(t => t.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();
