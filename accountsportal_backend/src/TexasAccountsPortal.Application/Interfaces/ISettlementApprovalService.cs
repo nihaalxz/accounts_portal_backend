@@ -14,6 +14,14 @@ namespace TexasAccountsPortal.Application.Interfaces
             string? clientRowVersion,
             CancellationToken cancellationToken);
 
+        Task<SupplierPaymentResponse> ApproveSupplierPaymentAsync(
+            long paymentId,
+            long approvedBy,
+            string? clientRowVersion,
+            bool notifySalesPortal,
+            CancellationToken cancellationToken)
+            => ApproveSupplierPaymentAsync(paymentId, approvedBy, clientRowVersion, cancellationToken);
+
         Task<SupplierPaymentResponse> UpdateSupplierPaymentAsync(
             long paymentId,
             UpdateSupplierPaymentRequest request,

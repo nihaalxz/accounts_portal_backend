@@ -15,6 +15,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
             _dbContext = dbContext;
         }
 
+        public bool HasActiveTransaction => _dbContext.Database.CurrentTransaction != null;
+
         public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> action, CancellationToken cancellationToken)
         {
             if (_dbContext.Database.CurrentTransaction != null)

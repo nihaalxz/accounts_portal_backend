@@ -254,6 +254,40 @@ namespace TexasAccountsPortal.UnitTests
                 cancellationToken: CancellationToken.None));
         }
 
+        [Fact]
+        public async Task PostSupplierPaymentAsync_AutoApproveBooking_NotifiesSalesPortalOnlyAfterTransactionCommits()
+        {
+            await using var db = CreateInMemoryDb();
+            var (normalUser, cash, _, supplier) = await SeedBookingPayoutFixturesAsync(db);
+            var executor = new TrackingExecutor();
+            var notificationsObservedOutsideTx = new List<bool>();
+            var salesClient = TrackingSalesPortalProxy.Create(
+                onNotifyApproved: () => notificationsObservedOutsideTx.Add(!executor.HasActiveTransaction));
+
+            var service = CreateSettlementService(db, executor, salesClient);
+
+            var response = await service.PostSupplierPaymentAsync(
+                new CreateSupplierPaymentRequest(
+                    SupplierId: supplier.Id,
+                    Amount: 5.000m,
+                    PaymentMethod: "cash",
+                    SourceAccountId: $"account_{cash.Id}",
+                    ReferenceNumber: "9555027",
+                    ExternalReference: "11739",
+                    ServiceType: "Visa",
+                    Description: "Auto-approved visa payment",
+                    SupplierName: supplier.Name,
+                    IsWalkIn: false),
+                createdBy: normalUser.Id,
+                idempotencyKey: Guid.NewGuid().ToString(),
+                cancellationToken: CancellationToken.None);
+
+            Assert.Equal("Approved", response.Status);
+            Assert.Single(notificationsObservedOutsideTx);
+            Assert.True(notificationsObservedOutsideTx[0]);
+            Assert.False(executor.HasActiveTransaction);
+        }
+
         private static AccountsDbContext CreateInMemoryDb()
         {
             var options = new DbContextOptionsBuilder<AccountsDbContext>()
@@ -307,10 +341,13 @@ namespace TexasAccountsPortal.UnitTests
             return (normalUser, cash, bank, supplier);
         }
 
-        private static SettlementService CreateSettlementService(AccountsDbContext db)
+        private static SettlementService CreateSettlementService(
+            AccountsDbContext db,
+            ITransactionalExecutor? executor = null,
+            ISalesPortalClient? salesClient = null)
         {
-            var executor = new DirectExecutor();
-            var salesClient = DefaultAsyncProxy<ISalesPortalClient>.Create();
+            executor ??= new DirectExecutor();
+            salesClient ??= DefaultAsyncProxy<ISalesPortalClient>.Create();
             var docGen = new TestDocNoGenerator();
             var glPosting = DefaultAsyncProxy<IAccountingPostingService>.Create();
             var mapping = DefaultAsyncProxy<IAccountingMappingProvider>.Create();
@@ -363,6 +400,48 @@ namespace TexasAccountsPortal.UnitTests
 
             public Task RemovePendingRecordAsync(string id, CancellationToken cancellationToken)
                 => Task.CompletedTask;
+        }
+
+        private sealed class TrackingExecutor : ITransactionalExecutor
+        {
+            private int _depth;
+            public bool HasActiveTransaction => _depth > 0;
+
+            public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> action, CancellationToken cancellationToken)
+            {
+                _depth++;
+                try
+                {
+                    return await action(cancellationToken);
+                }
+                finally
+                {
+                    _depth--;
+                }
+            }
+        }
+
+        private class TrackingSalesPortalProxy : DefaultAsyncProxy<ISalesPortalClient>
+        {
+            private Action? _onNotifyApproved;
+
+            public static ISalesPortalClient Create(Action onNotifyApproved)
+            {
+                var proxy = Create<ISalesPortalClient, TrackingSalesPortalProxy>();
+                ((TrackingSalesPortalProxy)(object)proxy)._onNotifyApproved = onNotifyApproved;
+                return proxy;
+            }
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            {
+                if (targetMethod?.Name == nameof(ISalesPortalClient.NotifySupplierPaymentApprovedAsync))
+                {
+                    _onNotifyApproved?.Invoke();
+                    return Task.CompletedTask;
+                }
+
+                return base.Invoke(targetMethod, args);
+            }
         }
 
         private class DefaultAsyncProxy<T> : DispatchProxy where T : class

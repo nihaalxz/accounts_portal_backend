@@ -51,10 +51,18 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         // ─── Supplier Payout Approvals ───
 
+        public Task<SupplierPaymentResponse> ApproveSupplierPaymentAsync(
+            long paymentId,
+            long approvedBy,
+            string? clientRowVersion,
+            CancellationToken cancellationToken)
+            => ApproveSupplierPaymentAsync(paymentId, approvedBy, clientRowVersion, notifySalesPortal: true, cancellationToken);
+
         public async Task<SupplierPaymentResponse> ApproveSupplierPaymentAsync(
             long paymentId,
             long approvedBy,
             string? clientRowVersion,
+            bool notifySalesPortal,
             CancellationToken cancellationToken)
         {
             var response = await _executor.ExecuteInTransactionAsync(async (ct) =>
@@ -252,26 +260,40 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 return MapToPaymentResponse(payment);
             }, cancellationToken);
 
-            if (!string.IsNullOrWhiteSpace(response.ServiceType) && !string.IsNullOrWhiteSpace(response.ExternalReference))
+            // Avoid calling back into Sales Portal before an enclosing transaction commits (which would deadlock/time out reading uncommitted rows).
+            if (notifySalesPortal && !_executor.HasActiveTransaction)
             {
-                var sType = response.ServiceType;
-                var extRef = response.ExternalReference;
-                try
-                {
-                    using var notifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    var notifyTask = _salesPortalClient.NotifySupplierPaymentApprovedAsync(sType, extRef, notifyCts.Token);
-                    if (notifyTask != null)
-                    {
-                        await notifyTask;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[SettlementApprovalService] Error notifying Sales Portal of approved supplier payment {paymentId}: {ex.Message}");
-                }
+                await NotifySupplierPaymentApprovedSafelyAsync(_salesPortalClient, response.ServiceType, response.ExternalReference, paymentId, nameof(SettlementApprovalService));
             }
 
             return response;
+        }
+
+        internal static async Task NotifySupplierPaymentApprovedSafelyAsync(
+            ISalesPortalClient salesPortalClient,
+            string? serviceType,
+            string? externalReference,
+            long paymentId,
+            string caller)
+        {
+            if (string.IsNullOrWhiteSpace(serviceType) || string.IsNullOrWhiteSpace(externalReference))
+            {
+                return;
+            }
+
+            try
+            {
+                using var notifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var notifyTask = salesPortalClient.NotifySupplierPaymentApprovedAsync(serviceType, externalReference, notifyCts.Token);
+                if (notifyTask != null)
+                {
+                    await notifyTask;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[{caller}] Error notifying Sales Portal of approved supplier payment {paymentId}: {ex.Message}");
+            }
         }
 
         public async Task<SupplierPaymentResponse> UpdateSupplierPaymentAsync(

@@ -222,7 +222,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }
                 }
 
-                return await _executor.ExecuteInTransactionAsync(async (ct) =>
+                var (response, wasAutoApproved) = await _executor.ExecuteInTransactionAsync(async (ct) =>
                 {
                     Supplier? supplier = null;
                     string? resolvedSupplierName = string.IsNullOrWhiteSpace(request.SupplierName)
@@ -344,11 +344,24 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                     if (shouldAutoApprove)
                     {
-                        return await _approvalService.ApproveSupplierPaymentAsync(payment.Id, createdBy, null, ct);
+                        var approvedResponse = await _approvalService.ApproveSupplierPaymentAsync(payment.Id, createdBy, null, notifySalesPortal: false, ct);
+                        return (approvedResponse, true);
                     }
 
-                    return MapToPaymentResponse(payment, user.Name);
+                    return (MapToPaymentResponse(payment, user.Name), false);
                 }, cancellationToken);
+
+                if (wasAutoApproved)
+                {
+                    await SettlementApprovalService.NotifySupplierPaymentApprovedSafelyAsync(
+                        _salesPortalClient,
+                        response.ServiceType,
+                        response.ExternalReference,
+                        response.Id,
+                        nameof(SettlementService));
+                }
+
+                return response;
             }, cancellationToken);
         }
 
