@@ -452,10 +452,65 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] int page = 1, [FromQuery] int pageSize = 10,
             [FromQuery] string? search = null,
             [FromQuery] System.DateTime? startDate = null, [FromQuery] System.DateTime? endDate = null,
+            [FromQuery] string? status = null, [FromQuery] bool includeAllCategories = false,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetAccountsReceiptsAsync(page, pageSize, search, startDate, endDate, ct);
+            var result = await _salesEntriesService.GetAccountsReceiptsAsync(page, pageSize, search, startDate, endDate, status, includeAllCategories, ct);
             return Ok(result);
+        }
+
+        [HttpGet("accounts-receipts/{id:long}")]
+        public async Task<ActionResult<ReceiptDetailResponse>> GetAccountsReceiptById(long id, CancellationToken ct)
+        {
+            var result = await _salesEntriesService.GetAccountsReceiptByIdAsync(id, ct);
+            return result == null ? NotFound() : Ok(result);
+        }
+
+        public record UpdateAccountsReceiptStatusRequest(
+            string Status,
+            long? CashAccountId = null,
+            long? BankId = null,
+            string? ReferenceId = null,
+            string? Reason = null
+        );
+
+        [HttpPost("accounts-receipts/{id:long}/payment-status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateAccountsReceiptStatus(
+            long id,
+            [FromBody] UpdateAccountsReceiptStatusRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                await _salesEntriesService.UpdateAccountsReceiptStatusAsync(
+                    id,
+                    request.Status,
+                    GetCurrentUserId(),
+                    request.CashAccountId,
+                    request.BankId,
+                    request.ReferenceId,
+                    request.Reason,
+                    ct);
+                return Ok(new { Success = true, Status = request.Status });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                return BadRequest(new { Message = msg });
+            }
         }
 
         [HttpGet("receipts/{identifier}")]
@@ -635,7 +690,7 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(result);
         }
 
-        public record UpdateBookingPaymentStatusRequest(string Status, long? CashAccountId, string? ReferenceId = null);
+        public record UpdateBookingPaymentStatusRequest(string Status, long? CashAccountId, string? ReferenceId = null, long? BankId = null, string? Reason = null);
 
         [HttpPost("receipts/{id:long}/payment-status")]
         public async Task<IActionResult> UpdateReceiptPaymentStatus(
@@ -645,7 +700,7 @@ namespace TexasAccountsPortal.Api.Controllers
         {
             try
             {
-                await _salesEntriesService.UpdateReceiptPaymentStatusAsync(id, request.Status, GetCurrentUserId(), request.CashAccountId, request.ReferenceId, ct);
+                await _salesEntriesService.UpdateReceiptPaymentStatusAsync(id, request.Status, GetCurrentUserId(), request.CashAccountId, request.BankId, request.ReferenceId, request.Reason, ct);
                 return Ok();
             }
             catch (Exception ex)
@@ -669,7 +724,7 @@ namespace TexasAccountsPortal.Api.Controllers
 
                 if (string.Equals(serviceType, "receipts", StringComparison.OrdinalIgnoreCase) || string.Equals(serviceType, "receipt", StringComparison.OrdinalIgnoreCase))
                 {
-                    await _salesEntriesService.UpdateReceiptPaymentStatusAsync(id.Value, request.Status, GetCurrentUserId(), request.CashAccountId, request.ReferenceId, ct);
+                    await _salesEntriesService.UpdateReceiptPaymentStatusAsync(id.Value, request.Status, GetCurrentUserId(), request.CashAccountId, request.BankId, request.ReferenceId, request.Reason, ct);
                     return Ok();
                 }
 

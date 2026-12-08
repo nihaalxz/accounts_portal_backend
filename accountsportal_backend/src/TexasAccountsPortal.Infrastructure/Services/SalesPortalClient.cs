@@ -763,9 +763,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return result ?? new FinalizeVisaRejectionResult(true, id, "rejected", payableAmount ?? 0m, 0m, rejectionFee, 0m, 0m, 0m);
         }
 
-        public async Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default)
+        public Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default)
+            => UpdateReceiptStatusDirectAsync(receiptId, status, paymentReference, bankName, null, cancellationToken);
+
+        public async Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference, string? bankName, long? bankId, CancellationToken cancellationToken = default)
         {
-            var payload = new { status = status, paymentReference = paymentReference, bankName = bankName };
+            var payload = new { status = status, paymentReference = paymentReference, bankName = bankName, bankId = bankId };
             var response = await _httpClient.PostAsJsonAsync($"api/internal/operations/receipts/{receiptId}/payment-status", payload, cancellationToken);
             response.EnsureSuccessStatusCode();
         }

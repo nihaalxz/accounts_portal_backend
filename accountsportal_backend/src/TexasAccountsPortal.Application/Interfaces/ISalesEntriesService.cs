@@ -35,7 +35,10 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
         Task<ReceiptDetailResponse?> GetReceiptByIdAsync(long id, CancellationToken ct);
         Task<ReceiptDetailResponse?> GetReceiptByIdentifierAsync(string identifier, CancellationToken ct);
-        Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(int page, int pageSize, string? search, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
+        Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(int page, int pageSize, string? search, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default)
+            => GetAccountsReceiptsAsync(page, pageSize, search, startDate, endDate, null, false, ct);
+        Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(int page, int pageSize, string? search, System.DateTime? startDate, System.DateTime? endDate, string? status, bool includeAllCategories = false, CancellationToken ct = default);
+        Task<ReceiptDetailResponse?> GetAccountsReceiptByIdAsync(long id, CancellationToken ct = default);
         Task<System.Collections.Generic.IEnumerable<SalesmanResponse>> GetSalesmenAsync(CancellationToken ct);
         Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
         Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
@@ -59,7 +62,10 @@ namespace TexasAccountsPortal.Application.Interfaces
             long currentUserId,
             CancellationToken ct = default)
             => Task.FromResult(new FinalizeVisaRejectionResult(false, id, "not_implemented", 0m, 0m, rejectionFee, 0m, 0m, 0m, "Not implemented"));
-        Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, string? referenceId, CancellationToken ct);
+        Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, string? referenceId, CancellationToken ct)
+            => UpdateReceiptPaymentStatusAsync(receiptId, status, approvedByUserId, cashAccountId, null, referenceId, null, ct);
+        Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, long? bankId, string? referenceId, string? reason = null, CancellationToken ct = default);
+        Task UpdateAccountsReceiptStatusAsync(long accountsReceiptId, string status, long reviewedByUserId, long? cashAccountId = null, long? bankId = null, string? referenceId = null, string? reason = null, CancellationToken ct = default);
         Task<ReceiptDetailResponse> CreateReceiptAsync(CreateAccountsReceiptRequest request, long currentUserId, CancellationToken ct = default);
         Task<AccountsReceiptSummaryDto> RetryAccountsReceiptSyncAsync(long id, long currentUserId, CancellationToken ct = default);
         Task<PagedResponse<SalesmanClientSummaryDto>> GetSalesmanClientsAsync(long salesmanId, string clientType, string? search, int page, int pageSize, CancellationToken ct = default);

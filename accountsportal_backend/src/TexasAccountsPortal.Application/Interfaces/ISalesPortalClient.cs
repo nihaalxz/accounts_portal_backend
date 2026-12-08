@@ -77,6 +77,8 @@ namespace TexasAccountsPortal.Application.Interfaces
             CancellationToken cancellationToken = default)
             => Task.FromResult(new FinalizeVisaRejectionResult(false, id, "not_implemented", 0m, 0m, rejectionFee, 0m, 0m, 0m, "Not implemented"));
         Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference = null, string? bankName = null, CancellationToken cancellationToken = default);
+        Task UpdateReceiptStatusDirectAsync(long receiptId, string status, string? paymentReference, string? bankName, long? bankId, CancellationToken cancellationToken = default)
+            => UpdateReceiptStatusDirectAsync(receiptId, status, paymentReference, bankName, cancellationToken);
         Task SyncUserAsync(string name, string email, string? password, string userType, bool isActive, CancellationToken cancellationToken);
         Task<System.Collections.Generic.IEnumerable<SalesUserResponse>> GetSalesUsersAsync(CancellationToken cancellationToken);
         Task ToggleSalesUserStatusAsync(long id, bool isActive, CancellationToken cancellationToken);

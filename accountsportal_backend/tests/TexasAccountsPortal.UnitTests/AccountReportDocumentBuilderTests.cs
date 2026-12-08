@@ -45,6 +45,8 @@ namespace TexasAccountsPortal.UnitTests
         public Task<ReceiptDetailResponse?> GetReceiptByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
         public Task<ReceiptDetailResponse?> GetReceiptByIdentifierAsync(string identifier, CancellationToken ct) => throw new NotImplementedException();
         public Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate, DateTime? endDate, string? status, bool includeAllCategories = false, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<ReceiptDetailResponse?> GetAccountsReceiptByIdAsync(long id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IEnumerable<SalesmanResponse>> GetSalesmenAsync(CancellationToken ct) => Task.FromResult<IEnumerable<SalesmanResponse>>(new List<SalesmanResponse>());
         public Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
@@ -55,6 +57,8 @@ namespace TexasAccountsPortal.UnitTests
         public Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, long userId, bool isMasterAccountant, CancellationToken ct) => Task.CompletedTask;
         public Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, long userId, bool isMasterAccountant, CancellationToken ct) => Task.CompletedTask;
         public Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, string? referenceId, CancellationToken ct) => Task.CompletedTask;
+        public Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, long? bankId, string? referenceId, string? reason = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task UpdateAccountsReceiptStatusAsync(long accountsReceiptId, string status, long reviewedByUserId, long? cashAccountId = null, long? bankId = null, string? referenceId = null, string? reason = null, CancellationToken ct = default) => Task.CompletedTask;
         public Task<ReceiptDetailResponse> CreateReceiptAsync(CreateAccountsReceiptRequest request, long currentUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<AccountsReceiptSummaryDto> RetryAccountsReceiptSyncAsync(long id, long currentUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PagedResponse<SalesmanClientSummaryDto>> GetSalesmanClientsAsync(long salesmanId, string clientType, string? search, int page, int pageSize, CancellationToken ct = default) => throw new NotImplementedException();
