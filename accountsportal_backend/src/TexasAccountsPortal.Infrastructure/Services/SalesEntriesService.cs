@@ -551,6 +551,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             // 3. Fetch sales portal ledger (bookings, receipts, sales returns, etc.)
+            var matchedSalesReturnIds = new HashSet<long>();
             try
             {
                 var salesPortalLedger = await _salesPortalClient.GetHeadLedgerAsync(headId, type, 1, 5000, ct);
@@ -579,6 +580,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                         decimal debit = item.Debit;
                         decimal credit = isBooking ? 0m : item.Credit;
+
+                        // Deduplicate approved Sales Returns mirrored into Sales Portal HeadLedgers via CreditHeadWallet
+                        if (IsMirroredSalesReturnEntry(item, salesReturns, matchedSalesReturnIds))
+                        {
+                            continue;
+                        }
 
                         // Deduplicate against any existing entry with same receipt document number
                         var docMatch = System.Text.RegularExpressions.Regex.Match(item.Description ?? "", @"TXSRCPT\d+|TXS-ARCPT-[\d-]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -687,6 +694,50 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var paginated = sorted.Skip((page - 1) * pageSize).Take(pageSize).ToList();
 
             return PagedResponse<HeadLedgerEntryResponse>.Create(paginated, total, page, pageSize);
+        }
+
+        private static bool IsMirroredSalesReturnEntry(
+            HeadLedgerEntryResponse item,
+            List<SalesReturn> approvedSalesReturns,
+            HashSet<long> matchedSalesReturnIds)
+        {
+            if (approvedSalesReturns.Count == 0 || item.Debit != 0m || item.Credit <= 0m)
+            {
+                return false;
+            }
+
+            bool isSalesReturnType = string.Equals(item.Type, "sales_return", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(item.Type, "salesreturn", StringComparison.OrdinalIgnoreCase);
+            bool isSalesReturnDesc = item.Description != null &&
+                                     (item.Description.StartsWith("Sales Refund:", StringComparison.OrdinalIgnoreCase) ||
+                                      item.Description.StartsWith("Sales Return:", StringComparison.OrdinalIgnoreCase));
+            if (!isSalesReturnType && !isSalesReturnDesc)
+            {
+                return false;
+            }
+
+            var desc = item.Description ?? string.Empty;
+            var candidates = approvedSalesReturns
+                .Where(sr => !matchedSalesReturnIds.Contains(sr.Id) && Math.Abs(sr.Amount - item.Credit) < 0.001m)
+                .ToList();
+
+            var match = candidates.FirstOrDefault(sr =>
+                    (!string.IsNullOrWhiteSpace(sr.DocumentNumber) && desc.Contains(sr.DocumentNumber, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(sr.Reason) && desc.Contains(sr.Reason, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(sr.OriginalSaleReference) && desc.Contains(sr.OriginalSaleReference, StringComparison.OrdinalIgnoreCase)))
+                ?? candidates.FirstOrDefault(sr =>
+                {
+                    var srTimestamp = sr.ApprovedAt ?? sr.CreatedAt;
+                    return Math.Abs((item.CreatedAt - srTimestamp).TotalMinutes) <= 5d;
+                });
+
+            if (match == null)
+            {
+                return false;
+            }
+
+            matchedSalesReturnIds.Add(match.Id);
+            return true;
         }
 
         public async Task<PagedResponse<LeadSummaryResponse>> GetLeadsAsync(int page, int pageSize, string? status, string? search, CancellationToken ct)

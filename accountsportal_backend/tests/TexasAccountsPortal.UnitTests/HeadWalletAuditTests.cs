@@ -604,5 +604,103 @@ namespace TexasAccountsPortal.UnitTests
                 Assert.Contains("Email address is already in use", ex.Message);
             }
         }
+
+        [Fact]
+        public async Task GetHeadLedgerAsync_MirroredSalesReturn_DeduplicatesAndMatchesWallet()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"Head400SalesReturnDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+            var t0 = new DateTime(2026, 12, 9, 17, 53, 21, DateTimeKind.Utc);
+
+            using (var db = factory.CreateDbContext())
+            {
+                var sr = SalesReturn.Create(
+                    RecipientType.Head,
+                    400,
+                    "TXSFLT787887",
+                    170.000m,
+                    "Customer refund for Flights TXSFLT787887",
+                    requestedByUserId: 1,
+                    serviceType: "Flight",
+                    externalReference: "TXSFLT787887");
+                sr.DocumentNumber = "TXSSR202612090659302512";
+                sr.Approve(1);
+                db.SalesReturns.Add(sr);
+                await db.SaveChangesAsync();
+            }
+
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [400] = new(400, "ABINAYA", "AYYANAR", "abinaya@texas.com", "+918098315508", "Indian", "customer", "active", 18.000m, null, t0.AddDays(-24))
+            };
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [400] = new()
+                {
+                    new(1705, "flight_booking", "Flight Booking #109", 170.000m, 0m, 0m, t0.AddDays(-24), "credit"),
+                    new(2407, "receipt", "Deposit #TXSRCPT000873", 0m, 170.000m, 0m, t0.AddDays(-16), "online"),
+                    new(2424, "visa_application", "Visa Application #1243", 15.000m, 0m, 0m, t0.AddDays(-16).AddMinutes(1), "credit"),
+                    new(2430, "receipt", "Deposit #TXSRCPT000889", 0m, 5.000m, 0m, t0.AddDays(-16).AddMinutes(2), "online"),
+                    new(2955, "flight_booking", "Flight Booking #210", 92.000m, 0m, 0m, t0.AddDays(-9), "credit"),
+                    new(13702, "visa_application", "Visa Application #11777", 50.000m, 0m, 0m, t0.AddDays(-1), "credit"),
+                    // Mirrored HeadLedgers entry from CreditHeadWallet outbox handler (different ID 13851 != SalesReturn.Id)
+                    new(13851, "sales_return", "Sales Refund: Customer refund for Flights TXSFLT787887", 0m, 170.000m, 0m, t0.AddSeconds(3), null, 639324356041423525L)
+                }
+            };
+
+            var service = new SalesEntriesService(
+                factory,
+                new FakeAuditSalesPortalClient(new List<HeadSummaryResponse>(), details, ledgers),
+                null!,
+                null!,
+                null!);
+
+            var ledger = await service.GetHeadLedgerAsync(400, null, 1, 50);
+
+            var salesReturnEntries = ledger.Items.Where(e => string.Equals(e.Type, "sales_return", StringComparison.OrdinalIgnoreCase)).ToList();
+            Assert.Single(salesReturnEntries);
+            Assert.Equal(170.000m, salesReturnEntries[0].Credit);
+            Assert.Contains("TXSSR202612090659302512", salesReturnEntries[0].Description);
+            Assert.DoesNotContain(ledger.Items, e => e.Type == "adjustment");
+            Assert.Equal(18.000m, ledger.Items.Sum(e => e.Credit - e.Debit));
+        }
+
+        [Fact]
+        public async Task GetHeadLedgerAsync_StandaloneSalesPortalSalesReturn_IsPreserved()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"StandaloneSalesReturnDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+            var t0 = new DateTime(2026, 12, 6, 20, 17, 49, DateTimeKind.Utc);
+
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [679] = new(679, "AKBAR", "HEAD", "akbar@texas.com", "97300000679", "Bahraini", "customer", "active", 98.410m, null, t0.AddDays(-5))
+            };
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [679] = new()
+                {
+                    new(13470, "sales_return", "refund from akbar travels bahrain", 0m, 98.410m, 0m, t0, null)
+                }
+            };
+
+            var service = new SalesEntriesService(
+                factory,
+                new FakeAuditSalesPortalClient(new List<HeadSummaryResponse>(), details, ledgers),
+                null!,
+                null!,
+                null!);
+
+            var ledger = await service.GetHeadLedgerAsync(679, null, 1, 50);
+
+            Assert.Single(ledger.Items);
+            Assert.Equal("sales_return", ledger.Items[0].Type);
+            Assert.Equal(98.410m, ledger.Items[0].Credit);
+            Assert.DoesNotContain(ledger.Items, e => e.Type == "adjustment");
+        }
     }
 }
