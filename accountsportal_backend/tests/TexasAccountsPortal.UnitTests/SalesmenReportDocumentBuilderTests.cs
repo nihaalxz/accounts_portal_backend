@@ -20,14 +20,26 @@ namespace TexasAccountsPortal.UnitTests
             public List<SalesmanServiceEntryResponse> Entries { get; set; } = new();
             public List<SalesmanProfitRecordResponse> ProfitRecords { get; set; } = new();
 
+            public DateTime? LastProfitEndDate { get; private set; }
+            public DateTime? LastEntriesEndDate { get; private set; }
+
             public Task<IEnumerable<SalesmanReportResponse>> GetSalesmenReportAsync(DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
                 => Task.FromResult<IEnumerable<SalesmanReportResponse>>(Reports);
 
             public Task<IEnumerable<SalesmanServiceEntryResponse>> GetSalesmanServiceEntriesAsync(long salesmanId, string? salesmanName = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
-                => Task.FromResult<IEnumerable<SalesmanServiceEntryResponse>>(Entries);
+            {
+                LastEntriesEndDate = endDate;
+                return Task.FromResult<IEnumerable<SalesmanServiceEntryResponse>>(Entries);
+            }
 
             public Task<IEnumerable<SalesmanProfitRecordResponse>> GetSalesmanProfitRecordsAsync(long salesmanId, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
-                => Task.FromResult<IEnumerable<SalesmanProfitRecordResponse>>(ProfitRecords);
+            {
+                LastProfitEndDate = endDate;
+                return Task.FromResult<IEnumerable<SalesmanProfitRecordResponse>>(
+                    ProfitRecords.Where(p =>
+                        (!startDate.HasValue || p.BookingCreatedAt >= startDate.Value) &&
+                        (!endDate.HasValue || p.BookingCreatedAt <= endDate.Value)));
+            }
 
             public Task<DashboardSummaryResponse> GetDashboardSummaryAsync(CancellationToken ct) => throw new NotImplementedException();
             public Task<PagedResponse<FlightBookingSummaryResponse>> GetFlightBookingsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
@@ -165,6 +177,79 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal("75.000", row[7]); // COST
             Assert.Equal("25.000", row[8]); // FINAL PROFIT
             Assert.Equal("25.0%", row[9]); // MARGIN %
+        }
+
+        [Fact]
+        public async Task BuildAsync_SalesmanDetail_DateOnlyEndDate_IncludesSameDayBookingsAndApprovedCost()
+        {
+            var midDayUtc = new DateTime(2026, 12, 10, 14, 42, 52);
+            var fakeService = new TestSalesEntriesService
+            {
+                Reports = new List<SalesmanReportResponse>
+                {
+                    new() { Id = 8, Name = "SHARAFUDHEEN THAYYIL", Email = "s@texas.bh", BookingsCount = 1, TotalSalesValue = 118.000m, TotalFinalProfit = 3.731m }
+                },
+                Entries = new List<SalesmanServiceEntryResponse>
+                {
+                    new(
+                        Id: 283,
+                        ServiceType: "Flight",
+                        DocumentNumber: "TXSFLT624630",
+                        CustomerHead: "Customer A",
+                        BeneficiaryName: "Pax A",
+                        Details: "BAH -> DXB",
+                        Amount: 118.000m,
+                        PaymentMethod: "credit",
+                        PaymentStatus: "success",
+                        ProcessingStatus: "success",
+                        CreatedAt: midDayUtc)
+                },
+                ProfitRecords = new List<SalesmanProfitRecordResponse>
+                {
+                    new(
+                        Id: 12283,
+                        SalesmanId: 8,
+                        BookingType: "Flight",
+                        BookingId: 283,
+                        DocumentNumber: "TXSFLT624630",
+                        PayableAmount: 118.000m,
+                        FinalSupplierCost: 114.269m,
+                        ProfitAmount: 3.731m,
+                        ProfitType: "Normal",
+                        SupplierCostSource: "Approved",
+                        AccountsApprovedTotal: 114.269m,
+                        RejectionFee: null,
+                        IsFinal: true,
+                        BookingCreatedAt: midDayUtc,
+                        FinalizedAt: midDayUtc,
+                        LastReconciledAt: midDayUtc,
+                        CreatedAt: midDayUtc,
+                        UpdatedAt: midDayUtc,
+                        ClientName: "Customer A")
+                }
+            };
+
+            var builder = new SalesmenReportDocumentBuilder(null!, fakeService, Options.Create(new DocumentOptions()));
+            var model = await builder.BuildAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "salesman-detail",
+                QueryParams = new Dictionary<string, string>
+                {
+                    { "salesmanId", "8" },
+                    { "salesmanName", "SHARAFUDHEEN THAYYIL" },
+                    { "startDate", "2026-12-10" },
+                    { "endDate", "2026-12-10" }
+                }
+            });
+
+            Assert.NotNull(model);
+            Assert.Equal(new DateTime(2026, 12, 10, 23, 59, 59, 999).AddTicks(9999), fakeService.LastProfitEndDate);
+            Assert.Equal(new DateTime(2026, 12, 10, 23, 59, 59, 999).AddTicks(9999), fakeService.LastEntriesEndDate);
+            Assert.Single(model!.Table.Rows);
+            Assert.Equal("118.000", model.Table.Rows[0][6]);
+            Assert.Equal("114.269", model.Table.Rows[0][7]);
+            Assert.Equal("3.731", model.Table.Rows[0][8]);
         }
     }
 }

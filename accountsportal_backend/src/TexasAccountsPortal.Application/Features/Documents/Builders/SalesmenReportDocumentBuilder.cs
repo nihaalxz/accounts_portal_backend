@@ -95,6 +95,10 @@ public class SalesmenReportDocumentBuilder : IDocumentBuilder
 
         DateTime? start = q.TryGetValue("startDate", out var sStr) && DateTime.TryParse(sStr, out var sDt) ? sDt : null;
         DateTime? end = q.TryGetValue("endDate", out var eStr) && DateTime.TryParse(eStr, out var eDt) ? eDt : null;
+        if (end.HasValue && end.Value.TimeOfDay == TimeSpan.Zero)
+        {
+            end = end.Value.Date.AddDays(1).AddTicks(-1);
+        }
 
         if (start.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("From Date", start.Value.ToString("dd/MM/yyyy")));
         if (end.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("To Date", end.Value.ToString("dd/MM/yyyy")));
