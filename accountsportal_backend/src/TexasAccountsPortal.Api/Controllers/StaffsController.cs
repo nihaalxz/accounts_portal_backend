@@ -21,17 +21,20 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly ISalesPortalClient _salesPortalClient;
         private readonly IOperationalPortalClient _operationalPortalClient;
         private readonly IPasswordHasher _passwordHasher;
+        private readonly IHrPortalClient? _hrPortalClient;
 
         public StaffsController(
             IAccountsDbContext dbContext,
             ISalesPortalClient salesPortalClient,
             IOperationalPortalClient operationalPortalClient,
-            IPasswordHasher passwordHasher)
+            IPasswordHasher passwordHasher,
+            IHrPortalClient? hrPortalClient = null)
         {
             _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
             _salesPortalClient = salesPortalClient ?? throw new ArgumentNullException(nameof(salesPortalClient));
             _operationalPortalClient = operationalPortalClient ?? throw new ArgumentNullException(nameof(operationalPortalClient));
             _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
+            _hrPortalClient = hrPortalClient;
         }
 
         /// <summary>
@@ -364,6 +367,122 @@ namespace TexasAccountsPortal.Api.Controllers
 
             await _operationalPortalClient.UpdateOperationalUserEmailAsync(id, request.NewEmail.Trim(), ct);
             return Ok(new { Message = "Operational staff email updated successfully." });
+        }
+
+        /// <summary>
+        /// GET /api/staffs/hr
+        /// Returns all staff members from the HR Portal service.
+        /// </summary>
+        [HttpGet("hr")]
+        public async Task<ActionResult<IEnumerable<StaffUserResponse>>> GetHrStaff(CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            var hrUsers = await _hrPortalClient.GetHrUsersAsync(ct);
+
+            var result = (hrUsers ?? Enumerable.Empty<HrUserResponse>())
+                .Select(u => new StaffUserResponse(
+                    u.Id,
+                    u.Name,
+                    u.Email,
+                    u.Role ?? "hr_manager",
+                    u.IsActive,
+                    null,
+                    u.LastLoginAt,
+                    u.LastLoginIp,
+                    u.CreatedAt,
+                    u.UpdatedAt,
+                    new List<string>(),
+                    0m,
+                    0m
+                ));
+
+            return Ok(result);
+        }
+
+        /// <summary>
+        /// POST /api/staffs/hr
+        /// Provisions a new staff member into the HR Portal.
+        /// </summary>
+        [HttpPost("hr")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> CreateHrStaff(
+            [FromBody] CreateHrStaffRequest request,
+            CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            {
+                return BadRequest(new { Message = "Name, email, and password are required." });
+            }
+
+            var role = string.IsNullOrWhiteSpace(request.Role) ? "hr_manager" : request.Role.Trim();
+            await _hrPortalClient.SyncHrStaffAsync(request.Name.Trim(), request.Email.Trim(), request.Password, role, isActive: true, ct);
+
+            return Ok(new { Message = "HR staff user created successfully." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/hr/{id}/status
+        /// Updates active status for an HR Portal user.
+        /// </summary>
+        [HttpPut("hr/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateHrStaffStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateHrStaffStatusRequest request,
+            CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            await _hrPortalClient.UpdateHrUserStatusAsync(id, request.IsActive, ct);
+            return Ok(new { Message = "HR staff status updated successfully." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/hr/{id}/role
+        /// Updates role for an HR Portal user.
+        /// </summary>
+        [HttpPut("hr/{id:long}/role")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateHrStaffRole(
+            [FromRoute] long id,
+            [FromBody] UpdateHrStaffRoleRequest request,
+            CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            if (string.IsNullOrWhiteSpace(request.Role))
+                return BadRequest(new { Message = "Role is required." });
+
+            await _hrPortalClient.UpdateHrUserRoleAsync(id, request.Role.Trim(), ct);
+            return Ok(new { Message = "HR staff role updated successfully." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/hr/{id}/email
+        /// Updates email address for an HR Portal user.
+        /// </summary>
+        [HttpPut("hr/{id:long}/email")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateHrStaffEmail(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffEmailRequest request,
+            CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            if (string.IsNullOrWhiteSpace(request.NewEmail))
+                return BadRequest(new { Message = "New email address is required." });
+
+            await _hrPortalClient.UpdateHrUserEmailAsync(id, request.NewEmail.Trim(), ct);
+            return Ok(new { Message = "HR staff email updated successfully." });
         }
     }
 }

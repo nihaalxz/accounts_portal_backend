@@ -183,6 +183,12 @@ namespace TexasAccountsPortal.Contracts.Payroll
         List<StaffWalletTransactionResponse> Transactions
     );
 
+    public record SelfSalaryWalletResponse(
+        bool HasProfile,
+        StaffWalletSummaryResponse? Profile,
+        List<StaffWalletTransactionResponse> Transactions
+    );
+
     public record MonthlyAccrualPreviewItemResponse(
         long SalaryProfileId,
         string EmployeeName,

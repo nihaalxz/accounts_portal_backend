@@ -243,6 +243,37 @@ namespace TexasAccountsPortal.Api.Controllers
         }
 
         /// <summary>
+        /// GET /api/payroll/my-wallet
+        /// Returns the authenticated Accounts Portal staff member's own salary wallet balance and statement.
+        /// </summary>
+        [HttpGet("my-wallet")]
+        public async Task<ActionResult<SelfSalaryWalletResponse>> GetMySalaryWallet(
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null,
+            [FromQuery] string? type = null,
+            CancellationToken ct = default)
+        {
+            var userId = GetCurrentUserId();
+            var email = GetCurrentUserEmail();
+            if (userId <= 0 && string.IsNullOrWhiteSpace(email))
+                return Unauthorized();
+
+            var statement = await _payrollService.GetStaffWalletStatementByIdentityAsync(
+                "Account",
+                userId > 0 ? userId : null,
+                email,
+                month,
+                year,
+                type,
+                ct);
+
+            if (statement == null)
+                return Ok(new SelfSalaryWalletResponse(false, null, new List<StaffWalletTransactionResponse>()));
+
+            return Ok(new SelfSalaryWalletResponse(true, statement.Profile, statement.Transactions));
+        }
+
+        /// <summary>
         /// GET /api/payroll/accruals/preview
         /// Previews active salary profiles eligible for monthly accrual.
         /// </summary>

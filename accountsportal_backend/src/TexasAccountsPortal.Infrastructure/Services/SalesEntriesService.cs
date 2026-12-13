@@ -129,7 +129,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return GetHeadsAsync(page, pageSize, search, type, salesmanId, null, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
         {
             var filterType = (type ?? "").Trim();
             if (string.Equals(filterType, "all", StringComparison.OrdinalIgnoreCase))
@@ -139,7 +144,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             try
             {
-                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, sortBy, sortOrder, ct);
+                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, sortBy, sortOrder, balanceFilter, ct);
                 if (salesPortalHeads != null)
                 {
                     return salesPortalHeads;
@@ -177,7 +182,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     var customers = items.Count(h => string.IsNullOrWhiteSpace(h.Type) || h.Type.Equals("customer", StringComparison.OrdinalIgnoreCase) || h.Type.Equals("head", StringComparison.OrdinalIgnoreCase));
                     var agents = items.Count(h => !string.IsNullOrWhiteSpace(h.Type) && h.Type.Equals("agent", StringComparison.OrdinalIgnoreCase));
                     var walletSum = items.Sum(h => h.Wallet);
-                    return new HeadSummaryStatsResponse(total, customers, agents, walletSum);
+                    var positiveWalletSum = items.Where(h => h.Wallet > 0).Sum(h => h.Wallet);
+                    var negativeWalletSum = items.Where(h => h.Wallet < 0).Sum(h => h.Wallet);
+                    return new HeadSummaryStatsResponse(total, customers, agents, walletSum, positiveWalletSum, negativeWalletSum);
                 }
             }
             catch

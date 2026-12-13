@@ -342,9 +342,10 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] long? salesmanId = null,
             [FromQuery] string? sortBy = null,
             [FromQuery] string? sortOrder = null,
+            [FromQuery] string? balanceFilter = null,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, ct);
+            var result = await _salesEntriesService.GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, ct);
             return Ok(result);
         }
 

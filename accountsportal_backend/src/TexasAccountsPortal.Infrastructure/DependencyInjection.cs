@@ -3,9 +3,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Application.Interfaces.Email;
 using TexasAccountsPortal.Infrastructure.Data;
 using TexasAccountsPortal.Infrastructure.Options;
 using TexasAccountsPortal.Infrastructure.Services;
+using TexasAccountsPortal.Infrastructure.Services.Email;
 using TexasAccountsPortal.Infrastructure.BackgroundServices;
 
 namespace TexasAccountsPortal.Infrastructure
@@ -46,6 +48,16 @@ namespace TexasAccountsPortal.Infrastructure
                         return false;
                     return true;
                 }, "OperationalPortal BaseUrl must be a valid absolute URI.")
+                .ValidateOnStart();
+
+            services.AddOptions<HrPortalOptions>()
+                .Bind(configuration.GetSection(HrPortalOptions.SectionName))
+                .Validate(o =>
+                {
+                    if (!Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out _))
+                        return false;
+                    return true;
+                }, "HrPortal BaseUrl must be a valid absolute URI.")
                 .ValidateOnStart();
 
             services.AddOptions<BootstrapOptions>()
@@ -153,9 +165,20 @@ namespace TexasAccountsPortal.Infrastructure
             {
                 client.Timeout = TimeSpan.FromSeconds(3);
             });
+            services.AddHttpClient<IHrPortalClient, HrPortalClient>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+            });
             services.AddScoped<ISalesEntriesService, SalesEntriesService>();
             services.AddScoped<IVisaMasterService, VisaMasterService>();
             services.AddScoped<IPayrollService, PayrollService>();
+
+            // Private per-user Email Integration (Google OAuth + IMAP/SMTP + AI Drafts)
+            services.AddSingleton<IEmailCredentialProtector, AesEmailCredentialProtector>();
+            services.AddScoped<GmailApiEmailClient>();
+            services.AddScoped<ImapSmtpEmailClient>();
+            services.AddScoped<IEmailService, EmailService>();
+            services.AddScoped<IAiEmailDraftService, OllamaEmailDraftService>();
 
             // Background hosted services
             services.AddHostedService<OutboxProcessor>();
@@ -167,6 +190,7 @@ namespace TexasAccountsPortal.Infrastructure
             services.Configure<TexasAccountsPortal.Application.Features.Documents.Models.DocumentOptions>(configuration.GetSection("DocumentOptions"));
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.AccountReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.SalesmenReportDocumentBuilder>();
+            services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.ClientHeadsReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.ProfitLossReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.PaymentsReportDocumentBuilder>();
             services.AddScoped<TexasAccountsPortal.Application.Features.Documents.Builders.IDocumentBuilder, TexasAccountsPortal.Application.Features.Documents.Builders.TransactionsReportDocumentBuilder>();

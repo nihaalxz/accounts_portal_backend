@@ -283,7 +283,7 @@ public class SalesmenReportDocumentBuilder : IDocumentBuilder
 
                 detailRows.Add(new SalesmanDetailRowItem
                 {
-                    Date = p.BookingCreatedAt != default ? p.BookingCreatedAt : p.CreatedAt,
+                    Date = p.IsFinal ? (p.FinalizedAt ?? p.UpdatedAt) : (p.BookingCreatedAt != default ? p.BookingCreatedAt : p.CreatedAt),
                     DocumentNumber = p.DocumentNumber ?? $"#{p.BookingId}",
                     ServiceType = p.BookingType,
                     CustomerPax = !string.IsNullOrWhiteSpace(p.ClientName) ? p.ClientName : "—",

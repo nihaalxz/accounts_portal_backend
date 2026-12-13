@@ -1217,6 +1217,45 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 txns.Select(StaffSalaryWalletHelper.MapTransaction).ToList());
         }
 
+        public async Task<StaffWalletStatementResponse?> GetStaffWalletStatementByIdentityAsync(
+            string portalType,
+            long? portalUserId,
+            string? email,
+            int? month = null,
+            int? year = null,
+            string? transactionType = null,
+            CancellationToken ct = default)
+        {
+            var normalizedPortal = string.IsNullOrWhiteSpace(portalType)
+                ? "Sales"
+                : portalType.Trim().ToLowerInvariant();
+
+            var candidates = await _dbContext.StaffSalaryProfiles
+                .AsNoTracking()
+                .Where(p => p.PortalType.ToLower() == normalizedPortal)
+                .ToListAsync(ct);
+
+            var profile = candidates
+                .Where(p => portalUserId.HasValue && portalUserId.Value > 0 && p.PortalUserId == portalUserId.Value)
+                .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => p.Id)
+                .FirstOrDefault();
+
+            var cleanEmail = email?.Trim();
+            if (profile == null && !string.IsNullOrWhiteSpace(cleanEmail))
+            {
+                profile = candidates
+                    .Where(p => string.Equals(p.EmployeeEmail?.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(p => p.Id)
+                    .FirstOrDefault();
+            }
+
+            if (profile == null) return null;
+
+            return await GetStaffWalletStatementAsync(profile.Id, month, year, transactionType, ct);
+        }
+
         public async Task<IEnumerable<MonthlyAccrualPreviewItemResponse>> PreviewMonthlyAccrualAsync(
             int month,
             int year,

@@ -88,10 +88,18 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         DateTime today = BahrainTime.Today;
         bool isApprovedToday = approvedTodayOnly || statusFilter == "approved_today";
         bool isApprovedStatus = isApprovedToday || statusFilter == "approved" || statusFilter == "approved_all";
+        bool isRejectedToday = statusFilter == "rejected_today";
+        bool isRejectedStatus = isRejectedToday || statusFilter == "rejected" || statusFilter == "rejected_all";
 
         if (isApprovedToday)
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "APPROVED TODAY"));
+            start = today;
+            end = today;
+        }
+        else if (isRejectedToday)
+        {
+            model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "REJECTED TODAY"));
             start = today;
             end = today;
         }
@@ -102,6 +110,10 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         else if (isApprovedStatus)
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "APPROVED"));
+        }
+        else if (isRejectedStatus)
+        {
+            model.ActiveFilters.Add(new KeyValuePair<string, string>("Status", "REJECTED"));
         }
         else
         {
@@ -130,6 +142,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var paQuery = _dbContext.PendingApprovals.AsNoTracking();
         if (statusFilter == "pending") paQuery = paQuery.Where(p => p.Status == "pending");
         else if (isApprovedStatus) paQuery = paQuery.Where(p => p.Status == "approved");
+        else if (isRejectedStatus) paQuery = paQuery.Where(p => p.Status == "rejected");
 
         if (startUtc.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) >= startUtc.Value);
         if (endUtc.HasValue) paQuery = paQuery.Where(p => (p.ReviewedAt ?? p.SubmittedAt) <= endUtc.Value);
@@ -178,8 +191,14 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var expQuery = _dbContext.Expenses.AsNoTracking();
         if (statusFilter == "pending") expQuery = expQuery.Where(e => e.Status == ExpenseStatus.PendingApproval);
         else if (isApprovedStatus) expQuery = expQuery.Where(e => e.Status == ExpenseStatus.Approved || e.Status == ExpenseStatus.Posted);
+        else if (isRejectedStatus) expQuery = expQuery.Where(e => e.Status == ExpenseStatus.Rejected);
 
-        if (isApprovedStatus)
+        if (isRejectedStatus)
+        {
+            if (startUtc.HasValue) expQuery = expQuery.Where(e => (e.RejectedAt ?? e.CreatedAt) >= startUtc.Value);
+            if (endUtc.HasValue) expQuery = expQuery.Where(e => (e.RejectedAt ?? e.CreatedAt) <= endUtc.Value);
+        }
+        else if (isApprovedStatus)
         {
             if (startUtc.HasValue) expQuery = expQuery.Where(e => (e.ApprovedAt ?? e.CreatedAt) >= startUtc.Value);
             if (endUtc.HasValue) expQuery = expQuery.Where(e => (e.ApprovedAt ?? e.CreatedAt) <= endUtc.Value);
@@ -208,7 +227,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = isApprovedStatus ? (exp.ApprovedAt ?? exp.CreatedAt) : exp.ExpenseDate,
+                Date = isRejectedStatus ? (exp.RejectedAt ?? exp.CreatedAt) : (isApprovedStatus ? (exp.ApprovedAt ?? exp.CreatedAt) : exp.ExpenseDate),
                 Category = "PAYMENT VOUCHER",
                 DocumentNo = exp.ExpenseNumber,
                 Party = catLabel,
@@ -223,8 +242,14 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var txnQuery = _dbContext.Transactions.AsNoTracking().Where(t => t.TransactionType == FinancialTransactionType.Outgoing || t.TransactionType == FinancialTransactionType.Contra);
         if (statusFilter == "pending") txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Approved);
+        else if (isRejectedStatus) txnQuery = txnQuery.Where(t => t.Status == FinancialTransactionStatus.Rejected);
 
-        if (isApprovedStatus)
+        if (isRejectedStatus)
+        {
+            if (startUtc.HasValue) txnQuery = txnQuery.Where(t => (t.RejectedAt ?? t.CreatedAt) >= startUtc.Value);
+            if (endUtc.HasValue) txnQuery = txnQuery.Where(t => (t.RejectedAt ?? t.CreatedAt) <= endUtc.Value);
+        }
+        else if (isApprovedStatus)
         {
             if (startUtc.HasValue) txnQuery = txnQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= startUtc.Value);
             if (endUtc.HasValue) txnQuery = txnQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) <= endUtc.Value);
@@ -258,7 +283,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = isApprovedStatus ? (txn.ApprovedAt ?? txn.CreatedAt) : txn.CreatedAt,
+                Date = isRejectedStatus ? (txn.RejectedAt ?? txn.CreatedAt) : (isApprovedStatus ? (txn.ApprovedAt ?? txn.CreatedAt) : txn.CreatedAt),
                 Category = $"{txn.TransactionType.ToString().ToUpperInvariant()} TRANSACTION",
                 DocumentNo = txn.DocumentNumber ?? $"TXN-{txn.Id}",
                 Party = channel,
@@ -273,6 +298,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var jrnQuery = _dbContext.Journals.AsNoTracking();
         if (statusFilter == "pending") jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Approved);
+        else if (isRejectedStatus) jrnQuery = jrnQuery.Where(j => j.Status == FinancialTransactionStatus.Rejected);
 
         if (startUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) >= startUtc.Value);
         if (endUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) <= endUtc.Value);
@@ -301,9 +327,18 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var prQuery = _dbContext.PurchaseReturns.AsNoTracking();
         if (statusFilter == "pending") prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Approved);
+        else if (isRejectedStatus) prQuery = prQuery.Where(p => p.Status == FinancialTransactionStatus.Rejected);
 
-        if (startUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value);
-        if (endUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value);
+        if (isRejectedStatus)
+        {
+            if (startUtc.HasValue) prQuery = prQuery.Where(p => (p.RejectedAt ?? p.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) prQuery = prQuery.Where(p => (p.RejectedAt ?? p.RequestedAt) <= endUtc.Value);
+        }
+        else
+        {
+            if (startUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) prQuery = prQuery.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value);
+        }
 
         var prList = await prQuery.ToListAsync(ct);
         foreach (var pr in prList)
@@ -313,7 +348,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = pr.ApprovedAt ?? pr.RequestedAt,
+                Date = isRejectedStatus ? (pr.RejectedAt ?? pr.RequestedAt) : (pr.ApprovedAt ?? pr.RequestedAt),
                 Category = "PURCHASE RETURN",
                 DocumentNo = pr.DocumentNumber ?? $"PR-{pr.Id}",
                 Party = supName ?? $"Supplier #{pr.SupplierId}",
@@ -328,9 +363,18 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         var srQuery = _dbContext.SalesReturns.AsNoTracking();
         if (statusFilter == "pending") srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Approved);
+        else if (isRejectedStatus) srQuery = srQuery.Where(s => s.Status == FinancialTransactionStatus.Rejected);
 
-        if (startUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= startUtc.Value);
-        if (endUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= endUtc.Value);
+        if (isRejectedStatus)
+        {
+            if (startUtc.HasValue) srQuery = srQuery.Where(s => (s.RejectedAt ?? s.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) srQuery = srQuery.Where(s => (s.RejectedAt ?? s.RequestedAt) <= endUtc.Value);
+        }
+        else
+        {
+            if (startUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) srQuery = srQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= endUtc.Value);
+        }
 
         var srList = await srQuery.ToListAsync(ct);
         foreach (var sr in srList)
@@ -339,7 +383,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = sr.ApprovedAt ?? sr.RequestedAt,
+                Date = isRejectedStatus ? (sr.RejectedAt ?? sr.RequestedAt) : (sr.ApprovedAt ?? sr.RequestedAt),
                 Category = "SALES RETURN",
                 DocumentNo = sr.DocumentNumber ?? $"SR-{sr.Id}",
                 Party = $"{sr.RecipientType} #{sr.RecipientId}",
@@ -355,8 +399,14 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
             .Where(s => string.IsNullOrEmpty(s.ExternalReference));
         if (statusFilter == "pending") spQuery = spQuery.Where(s => s.Status == FinancialTransactionStatus.Pending);
         else if (isApprovedStatus) spQuery = spQuery.Where(s => s.Status == FinancialTransactionStatus.Approved);
+        else if (isRejectedStatus) spQuery = spQuery.Where(s => s.Status == FinancialTransactionStatus.Rejected);
 
-        if (isApprovedStatus)
+        if (isRejectedStatus)
+        {
+            if (startUtc.HasValue) spQuery = spQuery.Where(s => (s.RejectedAt ?? s.RequestedAt) >= startUtc.Value);
+            if (endUtc.HasValue) spQuery = spQuery.Where(s => (s.RejectedAt ?? s.RequestedAt) <= endUtc.Value);
+        }
+        else if (isApprovedStatus)
         {
             if (startUtc.HasValue) spQuery = spQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) >= startUtc.Value);
             if (endUtc.HasValue) spQuery = spQuery.Where(s => (s.ApprovedAt ?? s.RequestedAt) <= endUtc.Value);
@@ -386,7 +436,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
             auditEntries.Add(new AuditRowItem
             {
-                Date = isApprovedStatus ? (sp.ApprovedAt ?? sp.RequestedAt) : sp.RequestedAt,
+                Date = isRejectedStatus ? (sp.RejectedAt ?? sp.RequestedAt) : (isApprovedStatus ? (sp.ApprovedAt ?? sp.RequestedAt) : sp.RequestedAt),
                 Category = svc.Contains("credit") ? "SUPPLIER CREDIT SETTLEMENT" : "SUPPLIER WALLET DEPOSIT",
                 DocumentNo = sp.DocumentNumber ?? $"SP-{sp.Id}",
                 Party = supName,
@@ -402,7 +452,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
         decimal totalFinancialAmount = sortedEntries.Where(e => e.Amount.HasValue).Sum(e => e.Amount!.Value);
 
-        bool includeStatusColumn = !isApprovedStatus;
+        bool includeStatusColumn = !isApprovedStatus && !isRejectedStatus;
 
         // Table Definition
         model.Table.Columns = new List<DocumentColumn>

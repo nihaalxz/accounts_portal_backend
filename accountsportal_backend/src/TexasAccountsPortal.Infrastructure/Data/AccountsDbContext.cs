@@ -49,6 +49,9 @@ namespace TexasAccountsPortal.Infrastructure.Data
         public DbSet<StaffWalletTransaction> StaffWalletTransactions => Set<StaffWalletTransaction>();
         public DbSet<PayrollSetting> PayrollSettings => Set<PayrollSetting>();
 
+        // Per-User Email Integration
+        public DbSet<UserEmailAccount> UserEmailAccounts => Set<UserEmailAccount>();
+
         // Explicit IAccountsDbContext implementations to satisfy signature matching
         IQueryable<AccountsUser> IAccountsDbContext.Users => Users;
         IQueryable<Bank> IAccountsDbContext.Banks => Banks;
@@ -86,6 +89,9 @@ namespace TexasAccountsPortal.Infrastructure.Data
         IQueryable<SalaryPayment> IAccountsDbContext.SalaryPayments => SalaryPayments;
         IQueryable<StaffWalletTransaction> IAccountsDbContext.StaffWalletTransactions => StaffWalletTransactions;
         IQueryable<PayrollSetting> IAccountsDbContext.PayrollSettings => PayrollSettings;
+
+        // Per-User Email Integration
+        IQueryable<UserEmailAccount> IAccountsDbContext.UserEmailAccounts => UserEmailAccounts;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

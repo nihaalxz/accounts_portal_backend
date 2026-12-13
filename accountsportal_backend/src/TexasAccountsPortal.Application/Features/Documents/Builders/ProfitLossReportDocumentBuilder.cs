@@ -87,7 +87,7 @@ public class ProfitLossReportDocumentBuilder : IDocumentBuilder
         {
             model.ActiveFilters.Add(new KeyValuePair<string, string>("Salesman", pnl.SalesmanName ?? $"ID #{pnl.SalesmanId}"));
         }
-        model.ActiveFilters.Add(new KeyValuePair<string, string>("Date Basis", "Created Date (Sales), Expense Date, Payroll Date (UTC+3)"));
+        model.ActiveFilters.Add(new KeyValuePair<string, string>("Date Basis", "Closed Date (Final Profit), Created Date (Sales), Expense Date, Payroll Date (UTC+3)"));
 
         // Summary Cards
         model.SummaryCards.Add(new DocumentSummaryCard

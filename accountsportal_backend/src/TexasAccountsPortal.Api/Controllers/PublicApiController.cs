@@ -6,7 +6,10 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TexasAccountsPortal.Application.Features.Documents.Builders;
+using TexasAccountsPortal.Application.Features.Documents.Services;
 using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Contracts.Payroll;
 using TexasAccountsPortal.Contracts.Transactions;
 
 namespace TexasAccountsPortal.Api.Controllers
@@ -20,17 +23,20 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly IAccountsDbContext _dbContext;
         private readonly ISalesPortalClient _salesPortalClient;
         private readonly IPayrollService? _payrollService;
+        private readonly IDocumentGenerationService? _documentService;
 
         public PublicApiController(
             IFinancialPostingService postingService,
             IAccountsDbContext dbContext,
             ISalesPortalClient salesPortalClient,
-            IPayrollService? payrollService = null)
+            IPayrollService? payrollService = null,
+            IDocumentGenerationService? documentService = null)
         {
             _postingService = postingService;
             _dbContext = dbContext;
             _salesPortalClient = salesPortalClient;
             _payrollService = payrollService;
+            _documentService = documentService;
         }
 
         [HttpGet("agents/{id:long}")]
@@ -943,36 +949,306 @@ namespace TexasAccountsPortal.Api.Controllers
             if (_payrollService == null)
                 return StatusCode(503, new { Message = "Payroll service is not available." });
 
-            var normalizedPortal = (portalType ?? "Sales").Trim().ToLowerInvariant();
-            var candidates = await _dbContext.StaffSalaryProfiles
-                .AsNoTracking()
-                .Where(p => p.PortalType.ToLower() == normalizedPortal)
-                .ToListAsync(ct);
+            var statement = await _payrollService.GetStaffWalletStatementByIdentityAsync(
+                portalType,
+                portalUserId,
+                email,
+                month,
+                year,
+                type,
+                ct);
 
-            var cleanEmail = email?.Trim();
-            var profile = candidates
-                .Where(p => portalUserId.HasValue && portalUserId.Value > 0 && p.PortalUserId == portalUserId.Value)
-                .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
-                .ThenByDescending(p => p.Id)
-                .FirstOrDefault();
-
-            if (profile == null && !string.IsNullOrWhiteSpace(cleanEmail))
-            {
-                profile = candidates
-                    .Where(p => string.Equals(p.EmployeeEmail?.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(p => string.Equals(p.Status, "Active", StringComparison.OrdinalIgnoreCase))
-                    .ThenByDescending(p => p.Id)
-                    .FirstOrDefault();
-            }
-
-            if (profile == null)
-                return NotFound(new { Message = "No salary profile found." });
-
-            var statement = await _payrollService.GetStaffWalletStatementAsync(profile.Id, month, year, type, ct);
             if (statement == null)
                 return NotFound(new { Message = "No salary profile found." });
 
             return Ok(statement);
+        }
+
+        [HttpGet("payroll/staff-directory")]
+        public async Task<IActionResult> GetAllStaffUsersForHr(CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            var users = await _payrollService.GetAllStaffUsersAsync(ct);
+            return Ok(users);
+        }
+
+        [HttpGet("payroll/profiles")]
+        public async Task<IActionResult> GetSalaryProfilesForHr(
+            [FromQuery] string? portalType = null,
+            [FromQuery] string? status = null,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            return Ok(await _payrollService.GetSalaryProfilesAsync(portalType, status, ct));
+        }
+
+        [HttpGet("payroll/profiles/{id:long}")]
+        public async Task<IActionResult> GetSalaryProfileByIdForHr(long id, CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            var profile = await _payrollService.GetSalaryProfileByIdAsync(id, ct);
+            return profile == null ? NotFound(new { Message = $"Salary profile #{id} not found." }) : Ok(profile);
+        }
+
+        [HttpPost("payroll/profiles")]
+        public async Task<IActionResult> CreateSalaryProfileForHr(
+            [FromBody] CreateSalaryProfileRequest request,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                var created = await _payrollService.CreateSalaryProfileAsync(request, ct);
+                return CreatedAtAction(nameof(GetSalaryProfileByIdForHr), new { id = created.Id }, created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpPut("payroll/profiles/{id:long}")]
+        public async Task<IActionResult> UpdateSalaryProfileForHr(
+            long id,
+            [FromBody] UpdateSalaryProfileRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.UpdateSalaryProfileAsync(id, request, actorUserId, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpPut("payroll/profiles/{id:long}/status")]
+        public async Task<IActionResult> UpdateSalaryProfileStatusForHr(
+            long id,
+            [FromBody] UpdateSalaryProfileStatusRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.UpdateSalaryProfileStatusAsync(id, request, actorUserId, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpGet("payroll/profiles/{id:long}/revisions")]
+        public async Task<IActionResult> GetSalaryRevisionsForHr(long id, CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            return Ok(await _payrollService.GetSalaryRevisionsAsync(id, ct));
+        }
+
+        [HttpGet("payroll/wallets")]
+        public async Task<IActionResult> GetStaffWalletsForHr(
+            [FromQuery] string? portalType = null,
+            [FromQuery] string? status = "Active",
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            return Ok(await _payrollService.GetStaffWalletsAsync(portalType, status, ct));
+        }
+
+        [HttpGet("payroll/wallets/{profileId:long}/statement")]
+        public async Task<IActionResult> GetStaffWalletStatementForHr(
+            long profileId,
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null,
+            [FromQuery] string? type = null,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            var statement = await _payrollService.GetStaffWalletStatementAsync(profileId, month, year, type, ct);
+            return statement == null ? NotFound(new { Message = $"Salary profile #{profileId} not found." }) : Ok(statement);
+        }
+
+        [HttpPost("payroll/wallets/{profileId:long}/adjustments")]
+        public async Task<IActionResult> RecordWalletAdjustmentForHr(
+            long profileId,
+            [FromBody] WalletAdjustmentRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.RecordWalletAdjustmentAsync(profileId, request, actorUserId, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpGet("payroll/accruals/preview")]
+        public async Task<IActionResult> PreviewMonthlyAccrualForHr(
+            [FromQuery] int month,
+            [FromQuery] int year,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.PreviewMonthlyAccrualAsync(month, year, ct));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpPost("payroll/accruals")]
+        public async Task<IActionResult> RunMonthlyAccrualForHr(
+            [FromBody] RunMonthlyAccrualRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.RunMonthlyAccrualAsync(request, actorUserId, ct));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpGet("payroll/payments")]
+        public async Task<IActionResult> GetSalaryPaymentsForHr(
+            [FromQuery] string? status = null,
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null,
+            [FromQuery] string? portalType = null,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            return Ok(await _payrollService.GetSalaryPaymentsAsync(status, month, year, portalType, ct));
+        }
+
+        [HttpGet("payroll/payments/{id:long}")]
+        public async Task<IActionResult> GetSalaryPaymentByIdForHr(long id, CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            var payment = await _payrollService.GetSalaryPaymentByIdAsync(id, ct);
+            return payment == null ? NotFound(new { Message = $"Salary payment #{id} not found." }) : Ok(payment);
+        }
+
+        [HttpPost("payroll/payments")]
+        public async Task<IActionResult> CreateSalaryPaymentForHr(
+            [FromBody] CreateSalaryPaymentRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                var created = await _payrollService.CreateSalaryPaymentAsync(request, actorUserId, ct);
+                return CreatedAtAction(nameof(GetSalaryPaymentByIdForHr), new { id = created.Id }, created);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpPut("payroll/payments/{id:long}/status")]
+        public async Task<IActionResult> UpdateSalaryPaymentStatusForHr(
+            long id,
+            [FromBody] UpdateSalaryPaymentStatusRequest request,
+            [FromQuery] long actorUserId = 0,
+            CancellationToken ct = default)
+        {
+            if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            try
+            {
+                return Ok(await _payrollService.UpdateSalaryPaymentStatusAsync(id, request, actorUserId, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        [HttpGet("payroll/payment-sources")]
+        public async Task<IActionResult> GetPaymentSourcesForHr(CancellationToken ct = default)
+        {
+            var cashAccounts = await _dbContext.Accounts
+                .AsNoTracking()
+                .Where(a => a.IsActive && a.DeletedAt == null && a.BankId == null)
+                .OrderBy(a => a.Name)
+                .Select(a => new { a.Id, a.Name, a.CurrentBalance })
+                .ToListAsync(ct);
+
+            var bankAccounts = await _dbContext.Banks
+                .AsNoTracking()
+                .Where(b => b.IsActive && b.DeletedAt == null)
+                .OrderBy(b => b.BankName)
+                .Select(b => new { b.Id, b.BankName, b.AccountNumber, b.CurrentBalance })
+                .ToListAsync(ct);
+
+            return Ok(new { CashAccounts = cashAccounts, BankAccounts = bankAccounts });
+        }
+
+        [HttpGet("payroll/documents/slip/{paymentId:long}/pdf")]
+        public async Task<IActionResult> GetSalarySlipPdfForHr(long paymentId, CancellationToken ct = default)
+        {
+            if (_documentService == null) return StatusCode(503, new { Message = "Document service is not available." });
+            var pdfBytes = await _documentService.GenerateDocumentPdfAsync(new DocumentBuildArgs
+            {
+                Category = "receipt",
+                Type = "salary-slip",
+                EntityId = paymentId
+            }, ct);
+            if (pdfBytes is null) return NotFound(new { Message = $"Salary slip #{paymentId} not found." });
+            return File(pdfBytes, "application/pdf", $"SALARY-SLIP-{paymentId}.pdf");
+        }
+
+        [HttpGet("payroll/documents/wallet/{profileId:long}/statement/pdf")]
+        public async Task<IActionResult> GetWalletStatementPdfForHr(long profileId, CancellationToken ct = default)
+        {
+            if (_documentService == null) return StatusCode(503, new { Message = "Document service is not available." });
+            var queryDict = Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+            var pdfBytes = await _documentService.GenerateDocumentPdfAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "staff-wallet-statement",
+                EntityId = profileId,
+                QueryParams = queryDict
+            }, ct);
+            if (pdfBytes is null) return NotFound(new { Message = $"Salary profile #{profileId} statement not found." });
+            return File(pdfBytes, "application/pdf", $"STAFF-WALLET-STATEMENT-{profileId}.pdf");
         }
 
         private string GetIdempotencyKey()

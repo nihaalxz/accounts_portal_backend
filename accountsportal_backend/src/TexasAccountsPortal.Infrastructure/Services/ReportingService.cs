@@ -704,9 +704,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var grossSupplierCost = bookingSummary.TotalSupplierCost;
             var netCostOfSales = Math.Max(0m, grossSupplierCost - approvedPurchaseReturns);
 
-            var unadjustedGrossProfit = netRevenue - netCostOfSales;
             var finalizedGrossProfit = bookingSummary.TotalFinalProfit;
-            var estimatedGrossProfit = Math.Max(0m, unadjustedGrossProfit - finalizedGrossProfit);
+            var estimatedGrossProfit = bookingSummary.TotalEstimatedProfit;
 
             // Calculations use finalized profit
             var grossProfit = finalizedGrossProfit;

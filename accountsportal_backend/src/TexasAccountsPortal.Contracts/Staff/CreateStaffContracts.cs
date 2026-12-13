@@ -34,4 +34,19 @@ namespace TexasAccountsPortal.Contracts.Staff
     public record UpdateStaffEmailRequest(
         string NewEmail
     );
+
+    public record CreateHrStaffRequest(
+        string Name,
+        string Email,
+        string Password,
+        string Role
+    );
+
+    public record UpdateHrStaffRoleRequest(
+        string Role
+    );
+
+    public record UpdateHrStaffStatusRequest(
+        bool IsActive
+    );
 }

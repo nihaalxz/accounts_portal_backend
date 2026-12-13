@@ -45,6 +45,9 @@ namespace TexasAccountsPortal.Application.Interfaces
         IQueryable<StaffWalletTransaction> StaffWalletTransactions { get; }
         IQueryable<PayrollSetting> PayrollSettings { get; }
 
+        // Per-User Email Integration
+        IQueryable<UserEmailAccount> UserEmailAccounts { get; }
+
         void Add<T>(T entity) where T : class;
         void Remove<T>(T entity) where T : class;
         ValueTask<T?> FindAsync<T>(object[] keyValues, CancellationToken cancellationToken) where T : class;

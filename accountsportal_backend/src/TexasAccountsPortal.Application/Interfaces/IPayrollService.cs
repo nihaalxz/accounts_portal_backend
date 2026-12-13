@@ -7,6 +7,7 @@ namespace TexasAccountsPortal.Application.Interfaces
 {
     public interface IPayrollService
     {
+        Task<IEnumerable<StaffUserLookupResponse>> GetAllStaffUsersAsync(CancellationToken ct = default);
         Task<IEnumerable<SalaryProfileResponse>> GetSalaryProfilesAsync(string? portalType = null, string? status = null, CancellationToken ct = default);
         Task<SalaryProfileResponse?> GetSalaryProfileByIdAsync(long id, CancellationToken ct = default);
         Task<SalaryProfileResponse> CreateSalaryProfileAsync(CreateSalaryProfileRequest request, CancellationToken ct = default);
@@ -21,6 +22,7 @@ namespace TexasAccountsPortal.Application.Interfaces
 
         Task<StaffWalletsDashboardResponse> GetStaffWalletsAsync(string? portalType = null, string? status = null, CancellationToken ct = default);
         Task<StaffWalletStatementResponse?> GetStaffWalletStatementAsync(long salaryProfileId, int? month = null, int? year = null, string? transactionType = null, CancellationToken ct = default);
+        Task<StaffWalletStatementResponse?> GetStaffWalletStatementByIdentityAsync(string portalType, long? portalUserId, string? email, int? month = null, int? year = null, string? transactionType = null, CancellationToken ct = default);
         Task<IEnumerable<MonthlyAccrualPreviewItemResponse>> PreviewMonthlyAccrualAsync(int month, int year, CancellationToken ct = default);
         Task<RunMonthlyAccrualResponse> RunMonthlyAccrualAsync(RunMonthlyAccrualRequest request, long actorUserId, CancellationToken ct = default);
         Task<StaffWalletTransactionResponse> RecordWalletAdjustmentAsync(long salaryProfileId, WalletAdjustmentRequest request, long actorUserId, CancellationToken ct = default);

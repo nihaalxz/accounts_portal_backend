@@ -480,6 +480,16 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         string? Supplier = null
     );
 
+    public record OtherServiceDocumentResponse(
+        long Id,
+        string DocumentType,
+        string FileName,
+        string DocumentPath,
+        string? ContentType = null,
+        long FileSizeBytes = 0,
+        DateTime? CreatedAt = null
+    );
+
     public record OtherServiceDetailResponse(
         long Id,
         long CreatedBy,
@@ -509,7 +519,8 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         string? DocumentNumber = null,
         bool IsDealClosed = false,
         bool OperationClosed = false,
-        bool IsInhouse = false
+        bool IsInhouse = false,
+        List<OtherServiceDocumentResponse>? Documents = null
     );
 
     public record HeadSummaryResponse(
@@ -532,7 +543,9 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         int TotalCount,
         int CustomerCount,
         int AgentCount,
-        decimal TotalWallet
+        decimal TotalWallet,
+        decimal TotalPositiveWallet = 0m,
+        decimal TotalNegativeWallet = 0m
     );
 
     public record UpdateHeadRequest(

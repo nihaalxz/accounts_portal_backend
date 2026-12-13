@@ -365,7 +365,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return GetHeadsAsync(page, pageSize, search, type, salesmanId, null, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
         {
             var path = (salesmanId.HasValue && salesmanId.Value > 0)
                 ? $"api/internal/operations/salesmen/{salesmanId.Value}/heads"
@@ -386,6 +391,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (!string.IsNullOrWhiteSpace(sortOrder))
             {
                 url += $"&sortOrder={System.Uri.EscapeDataString(sortOrder)}";
+            }
+            if (!string.IsNullOrWhiteSpace(balanceFilter) && !string.Equals(balanceFilter, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                url += $"&balanceFilter={System.Uri.EscapeDataString(balanceFilter)}";
             }
             return await GetAsync<PagedResponse<HeadSummaryResponse>>(url, ct);
         }

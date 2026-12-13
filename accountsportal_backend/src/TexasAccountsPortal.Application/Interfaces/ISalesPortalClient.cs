@@ -38,6 +38,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default);
         Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
             => GetHeadsAsync(page, pageSize, search, type, salesmanId, ct);
+        Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+            => GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, ct);
         Task<HeadDetailResponse?> GetHeadByIdAsync(long id, CancellationToken ct);
         Task<HeadDetailResponse?> UpdateHeadAsync(long id, UpdateHeadRequest request, CancellationToken ct = default);
         Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId = null, CancellationToken ct = default);
