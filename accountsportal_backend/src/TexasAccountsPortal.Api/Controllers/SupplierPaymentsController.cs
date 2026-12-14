@@ -22,17 +22,33 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly ISettlementApprovalService _approvalService;
         private readonly IAccountsDbContext _dbContext;
         private readonly ISalesPortalClient _salesPortalClient;
+        private readonly IOperationalPortalClient? _operationalPortalClient;
 
         public SupplierPaymentsController(
             ISettlementService settlementService,
             ISettlementApprovalService approvalService,
             IAccountsDbContext dbContext,
-            ISalesPortalClient salesPortalClient)
+            ISalesPortalClient salesPortalClient,
+            IOperationalPortalClient? operationalPortalClient = null)
         {
             _settlementService = settlementService;
             _approvalService = approvalService;
             _dbContext = dbContext;
             _salesPortalClient = salesPortalClient;
+            _operationalPortalClient = operationalPortalClient;
+        }
+
+        private static bool IsAccountsOriginatedPayment(SupplierPayment p)
+        {
+            if (!string.IsNullOrWhiteSpace(p.SourceType) || string.IsNullOrWhiteSpace(p.ExternalReference))
+            {
+                return true;
+            }
+
+            var service = (p.ServiceType ?? string.Empty).Replace("_", " ").Trim();
+            return service.Contains("wallet", StringComparison.OrdinalIgnoreCase)
+                || service.Contains("credit", StringComparison.OrdinalIgnoreCase)
+                || service.Contains("advance", StringComparison.OrdinalIgnoreCase);
         }
 
         [HttpGet]
@@ -95,6 +111,29 @@ namespace TexasAccountsPortal.Api.Controllers
                 .Where(u => userIds.Contains(u.Id))
                 .ToDictionaryAsync(u => u.Id, u => u.Name, ct);
 
+            Dictionary<long, string> opsUsers = new();
+            if (_operationalPortalClient != null && payments.Any(p => !IsAccountsOriginatedPayment(p)))
+            {
+                try
+                {
+                    var opsList = await _operationalPortalClient.GetOperationalUsersAsync(ct);
+                    if (opsList != null)
+                    {
+                        foreach (var op in opsList)
+                        {
+                            if (!string.IsNullOrWhiteSpace(op.Name))
+                            {
+                                opsUsers[op.Id] = op.Name;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort lookup; frontend also resolves Ops users cleanly
+                }
+            }
+
             // Group by externalReference + serviceType to form booking groups
             var rawGrouped = payments
                 .GroupBy(p => new { Ref = p.ExternalReference ?? "", Type = p.ServiceType ?? "" })
@@ -116,11 +155,16 @@ namespace TexasAccountsPortal.Api.Controllers
                         amount = p.Amount,
                         currency = p.Currency,
                         paymentMethod = p.PaymentMethod.ToString(),
+                        sourceType = p.SourceType,
+                        externalReference = p.ExternalReference,
+                        serviceType = p.ServiceType,
                         referenceNumber = p.ReferenceNumber,
                         description = p.Description,
                         status = p.Status.ToString(),
                         requestedByUserId = p.RequestedByUserId,
-                        requestedByName = users.TryGetValue(p.RequestedByUserId, out var uName) ? uName : $"User #{p.RequestedByUserId}",
+                        requestedByName = IsAccountsOriginatedPayment(p)
+                            ? (users.TryGetValue(p.RequestedByUserId, out var uName) ? uName : $"User #{p.RequestedByUserId}")
+                            : (opsUsers.TryGetValue(p.RequestedByUserId, out var opName) ? opName : (p.RequestedByUserId == 1 ? "Admin" : $"Operator #{p.RequestedByUserId}")),
                         requestedAt = p.RequestedAt,
                         rowVersion = p.RowVersion != null ? Convert.ToBase64String(p.RowVersion) : null
                     }).ToList()
