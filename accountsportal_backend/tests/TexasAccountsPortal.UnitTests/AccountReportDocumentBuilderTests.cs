@@ -479,5 +479,139 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal("RECEIPT", model.Table.Rows[1][3]);
             Assert.Equal("Customer receipt [TXSRCPT000017] for Abdul kader. (Salesman:Jamal)", model.Table.Rows[1][2]);
         }
+
+        [Fact]
+        public async Task BuildAsync_SupplierStatement_ClassifiesJournalTransfersWithCorrectDirection()
+        {
+            using var db = CreateInMemoryDb(Guid.NewGuid().ToString());
+
+            var supplier = new Supplier
+            {
+                Name = "MAFAS TRAVELS",
+                Code = "MAFAS",
+                IsVerified = true
+            };
+            supplier.SetInitialWallet(-55m);
+            db.Suppliers.Add(supplier);
+
+            var bank = new Bank
+            {
+                BankName = "KFH Bank",
+                AccountNumber = "99990001",
+                CreatedBy = 1,
+                IsActive = true
+            };
+            bank.InitializeBalance(500m);
+            db.Banks.Add(bank);
+            await db.SaveChangesAsync();
+
+            // 1. Supplier -> Head (Supplier debited via WalletDebit + Transfer -> WALLET TRANSFER OUT, -123.210)
+            var txSupplierToHead = FinancialTransaction.Create(
+                FinancialTransactionType.WalletDebit,
+                123.210m,
+                PaymentMethod.Wallet,
+                createdBy: 1,
+                referenceType: TransactionReferenceType.Transfer,
+                referenceId: "TXSJRN000017",
+                description: "Journal Entry Debit to HAKEEM WE GUIDE",
+                supplierId: supplier.Id,
+                supplierName: supplier.Name,
+                recipientType: RecipientType.Supplier,
+                recipientId: supplier.Id,
+                initialStatus: FinancialTransactionStatus.Approved
+            );
+
+            // 2. Head -> Supplier (Supplier credited via Incoming + Wallet + Transfer -> WALLET TRANSFER IN, +50.000)
+            var txHeadToSupplier = FinancialTransaction.Create(
+                FinancialTransactionType.Incoming,
+                50.000m,
+                PaymentMethod.Wallet,
+                createdBy: 1,
+                referenceType: TransactionReferenceType.Transfer,
+                referenceId: "TXSJRN000018",
+                description: "Journal Entry Credit from CUSTOMER X",
+                supplierId: supplier.Id,
+                supplierName: supplier.Name,
+                recipientType: RecipientType.Supplier,
+                recipientId: supplier.Id,
+                initialStatus: FinancialTransactionStatus.Approved
+            );
+
+            // 3. Bank -> Supplier (Treasury outgoing transfer crediting supplier -> WALLET TRANSFER IN, +40.000)
+            var txBankToSupplier = FinancialTransaction.Create(
+                FinancialTransactionType.Outgoing,
+                40.000m,
+                PaymentMethod.Bank,
+                createdBy: 1,
+                sourceBankId: bank.Id,
+                referenceType: TransactionReferenceType.Transfer,
+                referenceId: "TXSJRN000019",
+                description: "Journal Entry Transfer from KFH Bank to MAFAS TRAVELS",
+                supplierId: supplier.Id,
+                supplierName: supplier.Name,
+                recipientType: RecipientType.Supplier,
+                recipientId: supplier.Id,
+                initialStatus: FinancialTransactionStatus.Approved
+            );
+
+            // 4. Supplier -> Bank (Treasury incoming transfer debiting supplier -> WALLET TRANSFER OUT, -21.790)
+            var txSupplierToBank = FinancialTransaction.Create(
+                FinancialTransactionType.Incoming,
+                21.790m,
+                PaymentMethod.Bank,
+                createdBy: 1,
+                destinationBankId: bank.Id,
+                referenceType: TransactionReferenceType.Transfer,
+                referenceId: "TXSJRN000020",
+                description: "Journal Entry Transfer from MAFAS TRAVELS to KFH Bank",
+                supplierId: supplier.Id,
+                supplierName: supplier.Name,
+                recipientType: RecipientType.Supplier,
+                recipientId: supplier.Id,
+                initialStatus: FinancialTransactionStatus.Approved
+            );
+
+            db.Transactions.AddRange(txSupplierToHead, txHeadToSupplier, txBankToSupplier, txSupplierToBank);
+            await db.SaveChangesAsync();
+
+            var builder = new AccountReportDocumentBuilder(
+                db,
+                new FakeSalesEntriesService(),
+                Options.Create(new DocumentOptions()),
+                null
+            );
+
+            var args = new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "supplier-statement",
+                EntityId = supplier.Id,
+                QueryParams = new Dictionary<string, string>()
+            };
+
+            var model = await builder.BuildAsync(args, CancellationToken.None);
+
+            Assert.NotNull(model);
+            // Row 0 = OPENING BALANCE, Rows 1..4 = the 4 transfers
+            Assert.Equal("WALLET TRANSFER OUT", model.Table.Rows[1][2]);
+            Assert.Equal("-", model.Table.Rows[1][5]);
+            Assert.Equal("123.210", model.Table.Rows[1][6]);
+            Assert.Equal("-123.210", model.Table.Rows[1][7]);
+
+            Assert.Equal("WALLET TRANSFER IN", model.Table.Rows[2][2]);
+            Assert.Equal("50.000", model.Table.Rows[2][5]);
+            Assert.Equal("-", model.Table.Rows[2][6]);
+            Assert.Equal("-73.210", model.Table.Rows[2][7]);
+
+            Assert.Equal("WALLET TRANSFER IN", model.Table.Rows[3][2]);
+            Assert.Equal("40.000", model.Table.Rows[3][5]);
+            Assert.Equal("-", model.Table.Rows[3][6]);
+            Assert.Equal("-33.210", model.Table.Rows[3][7]);
+
+            Assert.Equal("WALLET TRANSFER OUT", model.Table.Rows[4][2]);
+            Assert.Equal("-", model.Table.Rows[4][5]);
+            Assert.Equal("21.790", model.Table.Rows[4][6]);
+            Assert.Equal("-55.000", model.Table.Rows[4][7]);
+        }
     }
 }

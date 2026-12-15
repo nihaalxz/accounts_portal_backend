@@ -1148,7 +1148,22 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                     return ("WALLET WITHDRAWAL", t.Description ?? "Supplier Refund Withdrawal", 0m, t.Amount, false);
                 }
 
-                // 3. Wallet / Credit usages for bookings
+                // 3. Party / Wallet Transfers (journals between suppliers, heads, agents, banks, or cash)
+                if (t.ReferenceType == TransactionReferenceType.Transfer)
+                {
+                    bool isSupplierCredit = t.PaymentMethod == PaymentMethod.Wallet
+                        ? t.TransactionType == FinancialTransactionType.Incoming
+                        : t.TransactionType == FinancialTransactionType.Outgoing;
+
+                    if (isSupplierCredit)
+                    {
+                        return ("WALLET TRANSFER IN", t.Description ?? "Transfer In", t.Amount, 0m, false);
+                    }
+
+                    return ("WALLET TRANSFER OUT", t.Description ?? "Transfer Out", 0m, t.Amount, false);
+                }
+
+                // 4. Wallet / Credit usages for bookings
                 bool isWalletUsage = t.PaymentMethod == PaymentMethod.Wallet || t.PaymentMethod == PaymentMethod.Credit;
 
                 if (isWalletUsage)
@@ -1157,7 +1172,7 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                     return (cls, t.Description ?? cls, 0m, t.Amount, false);
                 }
 
-                // 4. Wallet Top-ups & Settlements
+                // 5. Wallet Top-ups & Settlements
                 bool isWalletTopup = refTypeLower.Contains("wallet") || refTypeLower.Contains("advance") ||
                                      descLower.Contains("wallet top-up") || descLower.Contains("wallet deposit") || descLower.Contains("prepaid deposit");
 
