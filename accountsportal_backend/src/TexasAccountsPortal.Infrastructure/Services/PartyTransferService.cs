@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Domain.Entities;
+using TexasAccountsPortal.Domain.Enums;
 
 using TexasAccountsPortal.Contracts.Notifications;
 
@@ -180,6 +181,24 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     if (head == null)
                         throw new KeyNotFoundException($"Customer Head with ID {party.PartyId} does not exist on the Sales Portal.");
                     break;
+
+                case PartyType.Bank:
+                    var bank = await _db.Banks.FirstOrDefaultAsync(b => b.Id == party.PartyId, cancellationToken);
+                    if (bank == null)
+                        throw new KeyNotFoundException($"Bank account with ID {party.PartyId} does not exist.");
+                    if (!bank.IsActive)
+                        throw new InvalidOperationException($"Bank account '{bank.BankName}' is inactive.");
+                    break;
+
+                case PartyType.Cash:
+                    var account = await _db.Accounts.FirstOrDefaultAsync(a => a.Id == party.PartyId, cancellationToken);
+                    if (account == null)
+                        throw new KeyNotFoundException($"Cash account with ID {party.PartyId} does not exist.");
+                    if (!account.IsActive)
+                        throw new InvalidOperationException($"Cash account '{account.Name}' is inactive.");
+                    if (account.Type != AccountType.Cash)
+                        throw new InvalidOperationException($"Account '{account.Name}' is not a cash account.");
+                    break;
             }
         }
 
@@ -200,6 +219,24 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 if (head.Wallet < amount)
                     throw new InvalidOperationException($"Insufficient balance in Customer Head wallet. Available: {head.Wallet}, Required: {amount}");
+            }
+            else if (party.PartyType == PartyType.Bank)
+            {
+                var bank = await _db.Banks.FirstOrDefaultAsync(b => b.Id == party.PartyId, cancellationToken);
+                if (bank == null)
+                    throw new KeyNotFoundException($"Bank account with ID {party.PartyId} not found.");
+
+                if (bank.CurrentBalance < amount)
+                    throw new InvalidOperationException($"Insufficient balance in source bank '{bank.BankName}'. Available: {bank.CurrentBalance:0.000}, Required: {amount:0.000}");
+            }
+            else if (party.PartyType == PartyType.Cash)
+            {
+                var account = await _db.Accounts.FirstOrDefaultAsync(a => a.Id == party.PartyId, cancellationToken);
+                if (account == null)
+                    throw new KeyNotFoundException($"Cash account with ID {party.PartyId} not found.");
+
+                if (!account.HasSufficientBalance(amount))
+                    throw new InvalidOperationException($"Insufficient balance in source cash account '{account.Name}'. Available: {account.CurrentBalance:0.000}, Required: {amount:0.000}");
             }
             // Agents are allowed to have a negative wallet balance, so no local check is required.
         }

@@ -73,14 +73,22 @@ namespace TexasAccountsPortal.Contracts.Payroll
         decimal Bonus,
         decimal Allowance,
         decimal Deduction,
-        string PaymentMethod, // "Cash Account" | "Bank Account"
+        string? PaymentMethod, // "Unassigned" | "Cash Account" | "Bank Account"
         long? CashAccountId,
         long? BankAccountId,
         string? TransactionReference,
         DateTime PaymentDate,
-        string Status, // "Pending" | "Paid"
+        string? Status, // "PendingAccount" | "Pending" | "Paid"
         string? Remarks,
         string? PayoutType = null // "SalaryPayout" | "Advance" | "ExtraIncentive"
+    );
+
+    public record AssignSalaryPaymentAccountRequest(
+        string PaymentMethod, // "Cash Account" | "Bank Account"
+        long? CashAccountId,
+        long? BankAccountId,
+        string? TransactionReference = null,
+        string? Remarks = null
     );
 
     public record UpdateSalaryPaymentStatusRequest(

@@ -24,19 +24,22 @@ namespace TexasAccountsPortal.Api.Controllers
         private readonly ISalesPortalClient _salesPortalClient;
         private readonly IPayrollService? _payrollService;
         private readonly IDocumentGenerationService? _documentService;
+        private readonly ISalesEntriesService? _salesEntriesService;
 
         public PublicApiController(
             IFinancialPostingService postingService,
             IAccountsDbContext dbContext,
             ISalesPortalClient salesPortalClient,
             IPayrollService? payrollService = null,
-            IDocumentGenerationService? documentService = null)
+            IDocumentGenerationService? documentService = null,
+            ISalesEntriesService? salesEntriesService = null)
         {
             _postingService = postingService;
             _dbContext = dbContext;
             _salesPortalClient = salesPortalClient;
             _payrollService = payrollService;
             _documentService = documentService;
+            _salesEntriesService = salesEntriesService;
         }
 
         [HttpGet("agents/{id:long}")]
@@ -1166,7 +1169,15 @@ namespace TexasAccountsPortal.Api.Controllers
             if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
             try
             {
-                var created = await _payrollService.CreateSalaryPaymentAsync(request, actorUserId, ct);
+                // HR decides salary amount and date only; account assignment and final approval belong to Accounts Portal.
+                var sanitized = request with
+                {
+                    PaymentMethod = "Unassigned",
+                    CashAccountId = null,
+                    BankAccountId = null,
+                    Status = "PendingAccount"
+                };
+                var created = await _payrollService.CreateSalaryPaymentAsync(sanitized, actorUserId, ct);
                 return CreatedAtAction(nameof(GetSalaryPaymentByIdForHr), new { id = created.Id }, created);
             }
             catch (KeyNotFoundException ex)
@@ -1187,6 +1198,22 @@ namespace TexasAccountsPortal.Api.Controllers
             CancellationToken ct = default)
         {
             if (_payrollService == null) return StatusCode(503, new { Message = "Payroll service is not available." });
+            if (!string.Equals(request.Status?.Trim(), "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { Message = "HR Portal cannot approve or mark salary payouts as Paid. Accounts Portal approval is required." });
+            }
+
+            var existing = await _payrollService.GetSalaryPaymentByIdAsync(id, ct);
+            if (existing == null)
+            {
+                return NotFound(new { Message = $"Salary payment #{id} not found." });
+            }
+
+            if (!string.Equals(existing.Status, "PendingAccount", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { Message = "Only payouts still awaiting account assignment (PendingAccount) can be cancelled from HR Portal." });
+            }
+
             try
             {
                 return Ok(await _payrollService.UpdateSalaryPaymentStatusAsync(id, request, actorUserId, ct));
@@ -1249,6 +1276,106 @@ namespace TexasAccountsPortal.Api.Controllers
             }, ct);
             if (pdfBytes is null) return NotFound(new { Message = $"Salary profile #{profileId} statement not found." });
             return File(pdfBytes, "application/pdf", $"STAFF-WALLET-STATEMENT-{profileId}.pdf");
+        }
+
+        [HttpGet("reports/salesmen")]
+        public async Task<IActionResult> GetSalesmenReportForHr(
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null) return StatusCode(503, new { Message = "Sales entries service is not available." });
+            if (startDate.HasValue) startDate = startDate.Value.Date;
+            if (endDate.HasValue && endDate.Value.TimeOfDay == TimeSpan.Zero)
+            {
+                endDate = endDate.Value.Date.AddDays(1).AddTicks(-1);
+            }
+            return Ok(await _salesEntriesService.GetSalesmenReportAsync(startDate, endDate, ct));
+        }
+
+        [HttpGet("reports/salesmen/{salesmanId:long}/profit-records")]
+        public async Task<IActionResult> GetSalesmanProfitRecordsForHr(
+            long salesmanId,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null) return StatusCode(503, new { Message = "Sales entries service is not available." });
+            if (startDate.HasValue) startDate = startDate.Value.Date;
+            if (endDate.HasValue && endDate.Value.TimeOfDay == TimeSpan.Zero)
+            {
+                endDate = endDate.Value.Date.AddDays(1).AddTicks(-1);
+            }
+            return Ok(await _salesEntriesService.GetSalesmanProfitRecordsAsync(salesmanId, startDate, endDate, ct));
+        }
+
+        [HttpGet("reports/salesmen/profit-adjustments")]
+        public async Task<IActionResult> GetSalesmanProfitAdjustmentsForHr(
+            [FromQuery] long? salesmanId = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null) return StatusCode(503, new { Message = "Sales entries service is not available." });
+            return Ok(await _salesEntriesService.GetProfitAdjustmentsAsync(salesmanId, null, null, null, ct));
+        }
+
+        [HttpGet("reports/salesmen/entries/{serviceType}")]
+        public async Task<IActionResult> GetSalesEntriesForHr(
+            string serviceType,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 500,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            CancellationToken ct = default)
+        {
+            if (_salesEntriesService == null) return StatusCode(503, new { Message = "Sales entries service is not available." });
+            var normalized = (serviceType ?? string.Empty).Trim().ToLowerInvariant();
+            object? result = normalized switch
+            {
+                "flights" => await _salesEntriesService.GetFlightBookingsAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "hotels" => await _salesEntriesService.GetHotelBookingsAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "visa" => await _salesEntriesService.GetVisaApplicationsAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "vfs" => await _salesEntriesService.GetVfsAppointmentsAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "holiday-packages" => await _salesEntriesService.GetHolidayPackagesAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "transportation" => await _salesEntriesService.GetTransportationsAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "other-services" => await _salesEntriesService.GetOtherServicesAsync(page, pageSize, null, null, startDate, endDate, ct),
+                "leads" => await _salesEntriesService.GetLeadsAsync(page, pageSize, null, null, ct),
+                "receipts" => await _salesEntriesService.GetReceiptsAsync(page, pageSize, null, startDate, endDate, ct),
+                _ => null
+            };
+            if (result == null) return BadRequest(new { Message = $"Unsupported service type '{serviceType}'." });
+            return Ok(result);
+        }
+
+        [HttpGet("reports/salesmen/summary/pdf")]
+        public async Task<IActionResult> GetSalesmenSummaryPdfForHr(CancellationToken ct = default)
+        {
+            if (_documentService == null) return StatusCode(503, new { Message = "Document service is not available." });
+            var queryDict = Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+            var pdfBytes = await _documentService.GenerateDocumentPdfAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "salesmen-summary",
+                QueryParams = queryDict
+            }, ct);
+            if (pdfBytes is null) return NotFound(new { Message = "Salesmen summary report PDF could not be generated." });
+            return File(pdfBytes, "application/pdf", "SALESMEN-SUMMARY-REPORT.pdf");
+        }
+
+        [HttpGet("reports/salesmen/{salesmanId:long}/detail/pdf")]
+        public async Task<IActionResult> GetSalesmanDetailPdfForHr(long salesmanId, CancellationToken ct = default)
+        {
+            if (_documentService == null) return StatusCode(503, new { Message = "Document service is not available." });
+            var queryDict = Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+            queryDict["salesmanId"] = salesmanId.ToString();
+            var pdfBytes = await _documentService.GenerateDocumentPdfAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "salesman-detail",
+                EntityId = salesmanId,
+                QueryParams = queryDict
+            }, ct);
+            if (pdfBytes is null) return NotFound(new { Message = $"Salesman detail report PDF for #{salesmanId} not found." });
+            return File(pdfBytes, "application/pdf", $"SALESMAN-DETAIL-{salesmanId}.pdf");
         }
 
         private string GetIdempotencyKey()

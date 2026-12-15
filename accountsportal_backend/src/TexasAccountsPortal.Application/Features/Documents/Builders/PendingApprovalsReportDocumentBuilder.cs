@@ -264,7 +264,14 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         foreach (var txn in txnList)
         {
             // Exclude booking-level supplier payments (individual entries) and mirror transactions
-            // already accounted for under Payment Vouchers (Expenses) or Supplier Settlements.
+            // already accounted for under Payment Vouchers (Expenses), Supplier Settlements, or Party Transfer Journals.
+            if (txn.ReferenceType == TransactionReferenceType.Transfer &&
+                !string.IsNullOrWhiteSpace(txn.ReferenceId) &&
+                txn.ReferenceId.StartsWith("TXSJRN", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (txn.TransactionType != FinancialTransactionType.Contra &&
                 txn.ReferenceType.HasValue &&
                 ExcludedTransactionReferenceTypes.Contains(txn.ReferenceType.Value))
@@ -303,11 +310,20 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         if (startUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) >= startUtc.Value);
         if (endUtc.HasValue) jrnQuery = jrnQuery.Where(j => (j.ApprovedAt ?? j.CreatedAt) <= endUtc.Value);
 
+        string ResolveJournalParty(string partyType, long partyId) => partyType.ToLowerInvariant() switch
+        {
+            "agent" => agentsDict.TryGetValue(partyId, out var aName) ? aName : $"agent #{partyId}",
+            "supplier" => suppliersDict.TryGetValue(partyId, out var sName) ? sName : $"supplier #{partyId}",
+            "bank" => banksDict.TryGetValue(partyId, out var bName) ? bName : $"bank #{partyId}",
+            "cash" => accountsDict.TryGetValue(partyId, out var cName) ? cName : $"cash #{partyId}",
+            _ => $"{partyType} #{partyId}"
+        };
+
         var jrnList = await jrnQuery.ToListAsync(ct);
         foreach (var jrn in jrnList)
         {
-            string debitName = jrn.DebitPartyType == "agent" && agentsDict.TryGetValue(jrn.DebitPartyId, out var da) ? da : (jrn.DebitPartyType == "supplier" && suppliersDict.TryGetValue(jrn.DebitPartyId, out var ds) ? ds : $"{jrn.DebitPartyType} #{jrn.DebitPartyId}");
-            string creditName = jrn.CreditPartyType == "agent" && agentsDict.TryGetValue(jrn.CreditPartyId, out var ca) ? ca : (jrn.CreditPartyType == "supplier" && suppliersDict.TryGetValue(jrn.CreditPartyId, out var cs) ? cs : $"{jrn.CreditPartyType} #{jrn.CreditPartyId}");
+            string debitName = ResolveJournalParty(jrn.DebitPartyType, jrn.DebitPartyId);
+            string creditName = ResolveJournalParty(jrn.CreditPartyType, jrn.CreditPartyId);
             string submitter = jrn.CreatedBy.HasValue && usersDict.TryGetValue(jrn.CreatedBy.Value, out var uName) ? uName : "System Staff";
 
             auditEntries.Add(new AuditRowItem
@@ -316,7 +332,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
                 Category = "PARTY TRANSFER JOURNAL",
                 DocumentNo = jrn.JournalNumber,
                 Party = $"{debitName} → {creditName}",
-                Description = !string.IsNullOrWhiteSpace(jrn.Note) ? jrn.Note.Trim() : (!string.IsNullOrWhiteSpace(jrn.TransferReference) ? jrn.TransferReference.Trim() : "—"),
+                Description = !string.IsNullOrWhiteSpace(jrn.Note) ? jrn.Note.Trim() : (!string.IsNullOrWhiteSpace(jrn.GetCleanTransferReference()) ? jrn.GetCleanTransferReference()! : "—"),
                 Amount = jrn.Amount,
                 SubmittedBy = submitter,
                 Status = jrn.Status.ToString().ToUpperInvariant()

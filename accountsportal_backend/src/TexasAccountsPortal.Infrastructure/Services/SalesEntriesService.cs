@@ -163,7 +163,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             try
             {
                 var stats = await _salesPortalClient.GetHeadsSummaryAsync(salesmanId, ct);
-                if (stats != null && (stats.TotalCount > 0 || stats.TotalWallet != 0))
+                if (stats != null && (stats.TotalCount > 0 || stats.TotalWallet != 0 || stats.TotalFinalizedProfit != 0))
                 {
                     return stats;
                 }
@@ -361,15 +361,26 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             foreach (var j in journals)
             {
+                bool matchesDebitSide = j.DebitPartyId == headId &&
+                    (j.DebitPartyType == targetPartyType || (!isAgent && j.DebitPartyType == "customer"));
+                bool matchesCreditSide = j.CreditPartyId == headId &&
+                    (j.CreditPartyType == targetPartyType || (!isAgent && j.CreditPartyType == "customer"));
+
                 decimal debit = 0;
                 decimal credit = 0;
-                if (j.DebitPartyId == headId)
+                var entryMode = j.GetEntryMode();
+                if (entryMode == Journal.EntryModeDirectSettlement)
                 {
-                    debit = j.Amount;
+                    if (matchesDebitSide || matchesCreditSide) credit = j.Amount;
                 }
-                if (j.CreditPartyId == headId)
+                else if (entryMode == Journal.EntryModeDirectReversal)
                 {
-                    credit = j.Amount;
+                    if (matchesDebitSide || matchesCreditSide) debit = j.Amount;
+                }
+                else
+                {
+                    if (matchesDebitSide) debit = j.Amount;
+                    if (matchesCreditSide) credit = j.Amount;
                 }
 
                 if (debit > 0 || credit > 0)
@@ -385,7 +396,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         debit,
                         credit,
                         credit - debit,
-                        j.CreatedAt,
+                        j.ApprovedAt ?? j.CreatedAt,
                         "Journal Transfer"
                     ));
                 }
@@ -425,6 +436,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 // Skip all receipts (receipts are represented by Sales Portal ledger deposits/receipts or local AccountsReceipts)
                 if (t.ReferenceType == TransactionReferenceType.Receipt ||
+                    t.ReceiptOrigin == ReceiptOrigin.ClientWallet ||
                     string.Equals(t.ReferenceType?.ToString(), "receipt", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(t.ReferenceType?.ToString(), "accounts_receipt", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -463,6 +475,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     t.Description.Contains("Customer receipt", StringComparison.OrdinalIgnoreCase) ||
                     t.Description.Contains("Agent receipt", StringComparison.OrdinalIgnoreCase) ||
                     t.Description.Contains("TXSRCPT", StringComparison.OrdinalIgnoreCase) ||
+                    t.Description.StartsWith("BEING CASH RCVD", StringComparison.OrdinalIgnoreCase) ||
+                    t.Description.StartsWith("BEING PAYMENT RCVD", StringComparison.OrdinalIgnoreCase) ||
+                    t.Description.StartsWith("BEING CASH RECEIVED", StringComparison.OrdinalIgnoreCase) ||
+                    t.Description.StartsWith("BEING PAYMENT RECEIVED", StringComparison.OrdinalIgnoreCase) ||
                     journalNumbers.Any(jn => t.Description.Contains(jn, StringComparison.OrdinalIgnoreCase)) ||
                     syncedReceiptDocNos.Any(sd => t.Description.Contains(sd, StringComparison.OrdinalIgnoreCase))
                 ))
@@ -757,7 +773,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return await _salesPortalClient.GetLeadByIdAsync(id, ct);
         }
 
-        public async Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+        public Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+            => GetReceiptsAsync(page, pageSize, search, startDate, endDate, null, ct);
+
+        public async Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate, DateTime? endDate, long? headId, CancellationToken ct = default)
         {
             pageSize = Math.Clamp(pageSize, 1, 1000);
             page = Math.Max(1, page);
@@ -841,6 +860,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         SyncStatus = "Synced",
                         SalesmanName = cur.SalesmanName ?? matched.SalesmanName,
                         HeadName = !string.IsNullOrWhiteSpace(cur.HeadName) ? cur.HeadName : matched.ClientName,
+                        HeadId = cur.HeadId ?? matched.HeadId,
                         AccountsReceiptId = matched.Id
                     });
                 }
@@ -900,7 +920,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 FailureReason: r.FailureReason,
                 AccountsReceiptId: r.Id,
                 DestinationAccountId: r.DestinationAccountId,
-                DestinationAccountName: r.DestinationType == "bank" ? r.DestinationBank?.BankName : r.DestinationAccount?.Name
+                DestinationAccountName: r.DestinationType == "bank" ? r.DestinationBank?.BankName : r.DestinationAccount?.Name,
+                HeadId: r.HeadId
             )).ToList();
 
             // 4. Merge and deduplicate
@@ -937,7 +958,13 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
-            // 5. Apply unified in-memory filter if search term was provided
+            // 5. Filter by head/agent if requested
+            if (headId.HasValue && headId.Value > 0)
+            {
+                mergedList = mergedList.Where(r => r.HeadId == headId.Value || r.AgentId == headId.Value).ToList();
+            }
+
+            // 6. Apply unified in-memory filter if search term was provided
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim();
@@ -1022,7 +1049,41 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .Include(r => r.DestinationBank)
                 .FirstOrDefaultAsync(r => r.Id == id, ct);
 
-            return localReceipt == null ? null : MapAccountsReceiptToDetailResponse(localReceipt);
+            if (localReceipt == null) return null;
+
+            var detail = MapAccountsReceiptToDetailResponse(localReceipt);
+            return await AttachAccountsReceiptNarrationAsync(db, localReceipt, detail, ct);
+        }
+
+        private static async Task<ReceiptDetailResponse> AttachAccountsReceiptNarrationAsync(
+            AccountsDbContext db,
+            AccountsReceipt localReceipt,
+            ReceiptDetailResponse detail,
+            CancellationToken ct)
+        {
+            var status = (localReceipt.Status ?? "").Trim().ToLowerInvariant();
+            if (status != "success" && status != "approved" && status != "posted")
+                return detail;
+
+            var refId = localReceipt.ReferenceId;
+            var recNo = localReceipt.ReceiptNumber;
+            var spDocNo = localReceipt.SalesPortalDocumentNumber;
+
+            var linkedDesc = await db.Transactions.AsNoTracking()
+                .Where(t => t.TransactionType == Domain.Enums.FinancialTransactionType.Incoming
+                    && t.Status != Domain.Enums.FinancialTransactionStatus.Rejected
+                    && (
+                        (!string.IsNullOrEmpty(refId) && t.ReferenceId == refId) ||
+                        (!string.IsNullOrEmpty(recNo) && t.Description != null && t.Description.Contains(recNo)) ||
+                        (!string.IsNullOrEmpty(spDocNo) && t.Description != null && t.Description.Contains(spDocNo))
+                    ))
+                .OrderByDescending(t => t.Id)
+                .Select(t => t.Description)
+                .FirstOrDefaultAsync(ct);
+
+            return string.IsNullOrWhiteSpace(linkedDesc)
+                ? detail
+                : detail with { AccountantNarration = linkedDesc };
         }
 
         public async Task<ReceiptDetailResponse?> GetReceiptByIdentifierAsync(string identifier, CancellationToken ct)
@@ -1058,7 +1119,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             if (localReceipt != null)
             {
-                return MapAccountsReceiptToDetailResponse(localReceipt);
+                return await AttachAccountsReceiptNarrationAsync(db, localReceipt, MapAccountsReceiptToDetailResponse(localReceipt), ct);
             }
 
             // 3. Search remote receipts in Sales Portal by identifier
@@ -1098,7 +1159,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             if (localReceipt != null)
             {
-                return MapAccountsReceiptToDetailResponse(localReceipt);
+                return await AttachAccountsReceiptNarrationAsync(db, localReceipt, MapAccountsReceiptToDetailResponse(localReceipt), ct);
             }
 
             // Otherwise, fetch from Sales Portal
@@ -1122,7 +1183,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 if (anyLocal != null)
                 {
-                    return MapAccountsReceiptToDetailResponse(anyLocal);
+                    return await AttachAccountsReceiptNarrationAsync(db, anyLocal, MapAccountsReceiptToDetailResponse(anyLocal), ct);
                 }
 
                 return null;
@@ -1142,7 +1203,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     SyncStatus = "Synced",
                     SalesmanName = receipt.SalesmanName ?? matchedLocal.SalesmanName,
                     HeadName = !string.IsNullOrWhiteSpace(receipt.HeadName) ? receipt.HeadName : matchedLocal.ClientName,
-                    AccountsReceiptId = matchedLocal.Id
+                    AccountsReceiptId = matchedLocal.Id,
+                    PaymentReference = !string.IsNullOrWhiteSpace(receipt.PaymentReference) ? receipt.PaymentReference : matchedLocal.ReferenceId
                 };
             }
             else
@@ -1164,28 +1226,45 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
+            var receiptIdStr = receipt.Id.ToString();
+            var matchedLocalRef = matchedLocal?.ReferenceId;
+            var linkedTx = await db.Transactions.AsNoTracking()
+                .Where(t => t.TransactionType == Domain.Enums.FinancialTransactionType.Incoming
+                    && t.Status != Domain.Enums.FinancialTransactionStatus.Rejected
+                    && (
+                        (!string.IsNullOrEmpty(receipt.DocumentNumber) && t.Description != null && t.Description.Contains(receipt.DocumentNumber)) ||
+                        (!string.IsNullOrEmpty(receipt.ReceiptId) && t.Description != null && t.Description.Contains(receipt.ReceiptId)) ||
+                        t.ReferenceId == receiptIdStr ||
+                        (!string.IsNullOrEmpty(receipt.PaymentReference) && t.ReferenceId == receipt.PaymentReference) ||
+                        (!string.IsNullOrEmpty(matchedLocalRef) && t.ReferenceId == matchedLocalRef)
+                    ))
+                .OrderByDescending(t => t.Id)
+                .Select(t => new { t.DestinationAccountId, t.DestinationBankId, t.Description })
+                .FirstOrDefaultAsync(ct);
+
+            if (linkedTx != null && !string.IsNullOrWhiteSpace(linkedTx.Description))
+            {
+                receipt = receipt with { AccountantNarration = linkedTx.Description };
+            }
+
             if (string.Equals(receipt.PaymentMode, "cash", StringComparison.OrdinalIgnoreCase))
             {
-                var linkedTx = await (from t in db.Transactions.AsNoTracking()
-                                      join a in db.Accounts.AsNoTracking() on t.DestinationAccountId equals a.Id
-                                      where t.DestinationAccountId.HasValue
-                                         && t.TransactionType == Domain.Enums.FinancialTransactionType.Incoming
-                                         && (
-                                             (!string.IsNullOrEmpty(receipt.DocumentNumber) && t.Description != null && t.Description.Contains(receipt.DocumentNumber)) ||
-                                             (!string.IsNullOrEmpty(receipt.ReceiptId) && t.Description != null && t.Description.Contains(receipt.ReceiptId)) ||
-                                             t.ReferenceId == receipt.Id.ToString()
-                                         )
-                                      select new { AccountId = t.DestinationAccountId.Value, AccountName = a.Name })
-                                     .FirstOrDefaultAsync(ct);
-
-                if (linkedTx != null)
+                if (linkedTx?.DestinationAccountId.HasValue == true)
                 {
-                    receipt = receipt with
+                    var accName = await db.Accounts.AsNoTracking()
+                        .Where(a => a.Id == linkedTx.DestinationAccountId.Value)
+                        .Select(a => a.Name)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (!string.IsNullOrWhiteSpace(accName))
                     {
-                        BankName = linkedTx.AccountName,
-                        DestinationAccountId = linkedTx.AccountId,
-                        DestinationAccountName = linkedTx.AccountName
-                    };
+                        receipt = receipt with
+                        {
+                            BankName = accName,
+                            DestinationAccountId = linkedTx.DestinationAccountId.Value,
+                            DestinationAccountName = accName
+                        };
+                    }
                 }
                 else if (matchedLocal != null && matchedLocal.DestinationAccountId.HasValue)
                 {
@@ -1204,31 +1283,50 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
             else if (IsBankOrOnlinePayment(receipt.PaymentMode) && (!receipt.BankId.HasValue || string.IsNullOrWhiteSpace(receipt.BankName)))
             {
-                var linkedBankTx = await (from t in db.Transactions.AsNoTracking()
-                                          join b in db.Banks.AsNoTracking() on t.DestinationBankId equals b.Id
-                                          where t.DestinationBankId.HasValue
-                                             && t.TransactionType == Domain.Enums.FinancialTransactionType.Incoming
-                                             && t.Status != Domain.Enums.FinancialTransactionStatus.Rejected
-                                             && (
-                                                 (!string.IsNullOrEmpty(receipt.DocumentNumber) && t.Description != null && t.Description.Contains(receipt.DocumentNumber)) ||
-                                                 (!string.IsNullOrEmpty(receipt.ReceiptId) && t.Description != null && t.Description.Contains(receipt.ReceiptId)) ||
-                                                 t.ReferenceId == receipt.Id.ToString() ||
-                                                 (!string.IsNullOrEmpty(receipt.PaymentReference) && t.ReferenceId == receipt.PaymentReference)
-                                             )
-                                          select new { BankId = t.DestinationBankId.Value, b.BankName })
-                                         .FirstOrDefaultAsync(ct);
-
-                if (linkedBankTx != null)
+                if (linkedTx?.DestinationBankId.HasValue == true)
                 {
-                    receipt = receipt with
+                    var bName = await db.Banks.AsNoTracking()
+                        .Where(b => b.Id == linkedTx.DestinationBankId.Value)
+                        .Select(b => b.BankName)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (!string.IsNullOrWhiteSpace(bName))
                     {
-                        BankId = linkedBankTx.BankId,
-                        BankName = linkedBankTx.BankName
-                    };
+                        receipt = receipt with
+                        {
+                            BankId = linkedTx.DestinationBankId.Value,
+                            BankName = bName
+                        };
+                    }
                 }
             }
 
             return receipt;
+        }
+
+        public async Task<ReceiptPendingSummaryResponse> GetReceiptsPendingSummaryAsync(CancellationToken ct = default)
+        {
+            var salesTask = GetReceiptsAsync(1, 1000, null, null, null, ct);
+            var accountsCount = 0;
+
+            try
+            {
+                using var db = _dbContextFactory.CreateDbContext();
+                accountsCount = await db.AccountsReceipts.AsNoTracking()
+                    .CountAsync(t => t.ReceiptCategory == ReceiptCategory.General && t.Status != null && t.Status.ToLower() == "pending", ct);
+            }
+            catch { }
+
+            var salesPaged = await salesTask;
+            var salesPending = salesPaged.Items.Count(r =>
+                string.Equals(r.Status, "pending", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(r.SyncStatus, "PendingSync", StringComparison.OrdinalIgnoreCase));
+
+            return new ReceiptPendingSummaryResponse(
+                SalesPortalPendingCount: salesPending,
+                AccountsPortalPendingCount: accountsCount,
+                TotalPendingCount: salesPending + accountsCount
+            );
         }
 
         public async Task<PagedResponse<AccountsReceiptSummaryDto>> GetAccountsReceiptsAsync(
@@ -1983,8 +2081,21 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return (pm, bId, detail.PayableAmount, detail.ClientType, detail.AgentId, detail.HeadId);
         }
 
+        private static string BuildDefaultAccountantReceiptNarration(bool isBank, string? partyName, string? referenceId)
+        {
+            var upperParty = string.IsNullOrWhiteSpace(partyName) ? "CLIENT" : partyName.Trim().ToUpperInvariant();
+            if (!isBank)
+            {
+                return $"BEING CASH RECEIVED {upperParty}";
+            }
+
+            return !string.IsNullOrWhiteSpace(referenceId)
+                ? $"BEING PAYMENT RECEIVED {upperParty} REF:{referenceId.Trim()}"
+                : $"BEING PAYMENT RECEIVED {upperParty}";
+        }
+
         public async Task UpdateReceiptPaymentStatusAsync(long receiptId, string status, long approvedByUserId, long? cashAccountId, string? referenceId, CancellationToken ct)
-            => await UpdateReceiptPaymentStatusAsync(receiptId, status, approvedByUserId, cashAccountId, null, referenceId, null, ct);
+            => await UpdateReceiptPaymentStatusAsync(receiptId, status, approvedByUserId, cashAccountId, null, referenceId, null, null, ct);
 
         public async Task UpdateReceiptPaymentStatusAsync(
             long receiptId,
@@ -1994,6 +2105,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             long? bankId,
             string? referenceId,
             string? reason = null,
+            string? accountantNarration = null,
             CancellationToken ct = default)
         {
             var refIdStr = receiptId.ToString();
@@ -2081,6 +2193,22 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 if (isApprove)
                 {
+                    var isBank = resolvedBankId.HasValue;
+                    string? resolvedPartyName = receipt?.HeadName;
+                    if (string.IsNullOrWhiteSpace(resolvedPartyName) && receipt?.AgentId.HasValue == true)
+                    {
+                        var agent = await dbContext.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == receipt.AgentId.Value, ct);
+                        resolvedPartyName = agent?.GetFullName() ?? receipt.AgentName;
+                    }
+                    else if (string.IsNullOrWhiteSpace(resolvedPartyName))
+                    {
+                        resolvedPartyName = receipt?.AgentName;
+                    }
+
+                    var resolvedNarration = !string.IsNullOrWhiteSpace(accountantNarration)
+                        ? accountantNarration.Trim()
+                        : BuildDefaultAccountantReceiptNarration(isBank, resolvedPartyName, cleanRef);
+
                     if (pendingTxn != null)
                     {
                         pendingTxn.SetDestinationAccount(resolvedCashId, resolvedBankId);
@@ -2088,6 +2216,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         {
                             pendingTxn.SetReferenceId(cleanRef);
                         }
+                        pendingTxn.SetDescription(resolvedNarration);
                         await dbContext.SaveChangesAsync(ct);
                         await _postingService.ApproveTransactionAsync(pendingTxn.Id, approvedByUserId, ct);
                     }
@@ -2098,14 +2227,6 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             ? "wallet_deposit"
                             : "receipt";
 
-                        var receiptDocNo = !string.IsNullOrWhiteSpace(receipt.DocumentNumber)
-                            ? receipt.DocumentNumber.Trim()
-                            : (!string.IsNullOrWhiteSpace(receipt.ReceiptId) ? receipt.ReceiptId.Trim() : receiptId.ToString());
-                        var formattedReceiptDocNo = (receiptDocNo.StartsWith("TX", StringComparison.OrdinalIgnoreCase) || receiptDocNo.StartsWith("#"))
-                            ? receiptDocNo
-                            : $"#{receiptDocNo}";
-
-                        var isBank = resolvedBankId.HasValue;
                         var transactionRequest = new CreateIncomingTransactionRequest(
                             DestinationAccountId: resolvedCashId,
                             DestinationBankId: resolvedBankId,
@@ -2113,9 +2234,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             PaymentMethod: isBank ? "bank" : "cash",
                             ReferenceType: refType,
                             ReferenceId: !string.IsNullOrWhiteSpace(cleanRef) ? cleanRef : receiptId.ToString(),
-                            Description: isBank
-                                ? $"Bank deposit approved for Receipt {formattedReceiptDocNo}"
-                                : $"Cash payment approved for Receipt {formattedReceiptDocNo}",
+                            Description: resolvedNarration,
                             RecipientType: receipt.AgentId.HasValue ? "Agent" : "Head",
                             RecipientId: receipt.AgentId ?? receipt.HeadId
                         );
@@ -2309,7 +2428,15 @@ namespace TexasAccountsPortal.Infrastructure.Services
             await db.SaveChangesAsync(ct);
 
             // Receipts created by accountants auto-post immediately to the selected Cash/Bank account and client wallet.
-            await PostApprovedAccountsReceiptAsync(db, accountsReceipt, bankName, cashAccountName, currentUserId, "Accounts Receipt Auto-Approved", ct);
+            string? clientNarrationOverride = null;
+            if (clientType == "agent" || clientType == "customer")
+            {
+                clientNarrationOverride = !string.IsNullOrWhiteSpace(accountsReceipt.Narration)
+                    ? accountsReceipt.Narration.Trim()
+                    : BuildDefaultAccountantReceiptNarration(isBank, accountsReceipt.ClientName, cleanRef);
+            }
+
+            await PostApprovedAccountsReceiptAsync(db, accountsReceipt, bankName, cashAccountName, currentUserId, "Accounts Receipt Auto-Approved", ct, clientNarrationOverride);
 
             await _receiptNotificationService.PublishReceiptChangedAsync(
                 referenceType: ReferenceTypes.Receipt,
@@ -2328,7 +2455,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             string? resolvedCashName,
             long actorUserId,
             string auditAction,
-            CancellationToken ct)
+            CancellationToken ct,
+            string? accountantNarrationOverride = null)
         {
             var isBank = string.Equals(receipt.DestinationType, "bank", StringComparison.OrdinalIgnoreCase);
             var cleanRef = receipt.ReferenceId;
@@ -2348,6 +2476,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     agentBaseDesc += $" {receipt.Narration.Trim()}";
                 }
 
+                var agentFinalDesc = !string.IsNullOrWhiteSpace(accountantNarrationOverride)
+                    ? accountantNarrationOverride.Trim()
+                    : agentBaseDesc;
+
                 var idempotencyKey = $"accounts-receipt-agent-{receipt.Id}-approve";
                 var transactionRequest = new CreateIncomingTransactionRequest(
                     DestinationAccountId: isBank ? null : receipt.DestinationAccountId,
@@ -2356,7 +2488,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     PaymentMethod: isBank ? "bank" : "cash",
                     ReferenceType: "accounts_receipt",
                     ReferenceId: cleanRef,
-                    Description: agentBaseDesc,
+                    Description: agentFinalDesc,
                     RecipientType: "Agent",
                     RecipientId: receipt.AgentId.Value
                 );
@@ -2417,6 +2549,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     customerBaseDesc += $" {receipt.Narration.Trim()}";
                 }
 
+                var customerFinalDesc = !string.IsNullOrWhiteSpace(accountantNarrationOverride)
+                    ? accountantNarrationOverride.Trim()
+                    : customerBaseDesc;
+
                 var idempotencyKey = $"accounts-receipt-customer-{receipt.Id}-approve";
                 var transactionRequest = new CreateIncomingTransactionRequest(
                     DestinationAccountId: isBank ? null : receipt.DestinationAccountId,
@@ -2425,7 +2561,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     PaymentMethod: isBank ? "bank" : "cash",
                     ReferenceType: "receipt",
                     ReferenceId: cleanRef,
-                    Description: customerBaseDesc,
+                    Description: customerFinalDesc,
                     RecipientType: "Head",
                     RecipientId: receipt.HeadId
                 );
@@ -2437,6 +2573,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
             else
             {
+                var generalFinalDesc = !string.IsNullOrWhiteSpace(accountantNarrationOverride)
+                    ? accountantNarrationOverride.Trim()
+                    : $"Accounts receipt [{receipt.ReceiptNumber}] Reference: {cleanRef}. {(string.IsNullOrWhiteSpace(receipt.Narration) ? "Payment Collection" : receipt.Narration.Trim())}";
+
                 var idempotencyKey = $"accounts-receipt-create-{receipt.Id}-approve";
                 var transactionRequest = new CreateIncomingTransactionRequest(
                     DestinationAccountId: isBank ? null : receipt.DestinationAccountId,
@@ -2445,7 +2585,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     PaymentMethod: isBank ? "bank" : "cash",
                     ReferenceType: "receipt",
                     ReferenceId: cleanRef,
-                    Description: $"Accounts receipt [{receipt.ReceiptNumber}] Reference: {cleanRef}. {(string.IsNullOrWhiteSpace(receipt.Narration) ? "Payment Collection" : receipt.Narration.Trim())}",
+                    Description: generalFinalDesc,
                     RecipientType: null,
                     RecipientId: null
                 );
@@ -2486,6 +2626,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             long? bankId = null,
             string? referenceId = null,
             string? reason = null,
+            string? accountantNarration = null,
             CancellationToken ct = default)
         {
             if (cashAccountId.HasValue && bankId.HasValue)
@@ -2608,7 +2749,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
-            await PostApprovedAccountsReceiptAsync(db, receipt, resolvedBankName, resolvedCashName, reviewedByUserId, "Accounts Receipt Approved", ct);
+            var effectiveNarration = !string.IsNullOrWhiteSpace(accountantNarration)
+                ? accountantNarration.Trim()
+                : BuildDefaultAccountantReceiptNarration(
+                    string.Equals(receipt.DestinationType, "bank", StringComparison.OrdinalIgnoreCase),
+                    receipt.ClientName,
+                    receipt.ReferenceId);
+
+            await PostApprovedAccountsReceiptAsync(db, receipt, resolvedBankName, resolvedCashName, reviewedByUserId, "Accounts Receipt Approved", ct, effectiveNarration);
 
             await _receiptNotificationService.PublishReceiptChangedAsync(
                 referenceType: ReferenceTypes.Receipt,

@@ -14,14 +14,14 @@ namespace TexasAccountsPortal.Domain.Entities
         public decimal Allowance { get; set; }
         public decimal Deduction { get; set; }
         public decimal NetSalary { get; set; }
-        public string PaymentMethod { get; set; } = "Cash Account"; // "Cash Account" | "Bank Account"
+        public string PaymentMethod { get; set; } = "Unassigned"; // "Unassigned" | "Cash Account" | "Bank Account"
         public long? CashAccountId { get; set; }
         public long? BankAccountId { get; set; }
         public string TransactionReference { get; set; } = string.Empty;
         public string PayoutType { get; set; } = "SalaryPayout"; // "SalaryPayout" | "Advance" | "ExtraIncentive"
         public DateTime PaymentDate { get; set; } = DateTime.UtcNow;
         public long PaidByUserId { get; set; }
-        public string Status { get; set; } = "Pending"; // "Pending", "Paid", "Cancelled"
+        public string Status { get; set; } = "PendingAccount"; // "PendingAccount" | "Pending" | "Paid" | "Cancelled"
         public string? Remarks { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? UpdatedAt { get; set; } = DateTime.UtcNow;

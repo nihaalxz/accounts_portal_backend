@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Domain.Entities;
+using TexasAccountsPortal.Domain.Enums;
 
 using TexasAccountsPortal.Contracts.Notifications;
 
@@ -84,6 +86,52 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ownerId: supplierId,
                 ownerType: "supplier",
                 cancellationToken: cancellationToken);
+        }
+
+        public async Task DebitBankBalanceAsync(long bankId, decimal amount, CancellationToken cancellationToken)
+        {
+            var bank = await GetActiveBankAsync(bankId, cancellationToken);
+            bank.Debit(amount);
+        }
+
+        public async Task CreditBankBalanceAsync(long bankId, decimal amount, CancellationToken cancellationToken)
+        {
+            var bank = await GetActiveBankAsync(bankId, cancellationToken);
+            bank.Credit(amount);
+        }
+
+        public async Task DebitCashAccountBalanceAsync(long accountId, decimal amount, CancellationToken cancellationToken)
+        {
+            var account = await GetActiveCashAccountAsync(accountId, cancellationToken);
+            account.Debit(amount);
+        }
+
+        public async Task CreditCashAccountBalanceAsync(long accountId, decimal amount, CancellationToken cancellationToken)
+        {
+            var account = await GetActiveCashAccountAsync(accountId, cancellationToken);
+            account.Credit(amount);
+        }
+
+        private async Task<Bank> GetActiveBankAsync(long bankId, CancellationToken cancellationToken)
+        {
+            var bank = await _db.Banks.FirstOrDefaultAsync(x => x.Id == bankId, cancellationToken);
+            if (bank == null)
+                throw new KeyNotFoundException($"Bank account with ID {bankId} not found.");
+            if (!bank.IsActive)
+                throw new InvalidOperationException($"Bank account '{bank.BankName}' is inactive.");
+            return bank;
+        }
+
+        private async Task<Account> GetActiveCashAccountAsync(long accountId, CancellationToken cancellationToken)
+        {
+            var account = await _db.Accounts.FirstOrDefaultAsync(x => x.Id == accountId, cancellationToken);
+            if (account == null)
+                throw new KeyNotFoundException($"Cash account with ID {accountId} not found.");
+            if (!account.IsActive)
+                throw new InvalidOperationException($"Cash account '{account.Name}' is inactive.");
+            if (account.Type != AccountType.Cash)
+                throw new InvalidOperationException($"Account '{account.Name}' is not a cash account.");
+            return account;
         }
     }
 }

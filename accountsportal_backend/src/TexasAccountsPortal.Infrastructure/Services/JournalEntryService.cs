@@ -54,7 +54,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (!Enum.TryParse<PartyType>(request.DebitPartyType, true, out var debitType) ||
                 !Enum.TryParse<PartyType>(request.CreditPartyType, true, out var creditType))
             {
-                throw new ArgumentException("Unsupported party type. Supported types: head, agent, supplier.");
+                throw new ArgumentException("Unsupported party type. Supported types: head, agent, supplier, bank, cash.");
             }
 
             // 2. Validate amount > 0.001
@@ -68,21 +68,36 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 throw new InvalidOperationException("Self-transfers are not allowed.");
             }
 
-            // 4. Validate combination
+            // 4. Validate combination, entry mode, & endpoints
+            var entryMode = Journal.NormalizeEntryMode(request.EntryMode);
             if (!IsSupportedCombination(debitType, creditType))
                 throw new InvalidOperationException($"Transfer combination '{request.DebitPartyType} -> {request.CreditPartyType}' is not supported.");
 
-            // 5. Duplicate creations detection (same user + same debit + same credit + same amount + same note within last 2 mins)
+            if (entryMode != Journal.EntryModeTransfer && !IsCrossPerspectiveSupplierClientPair(debitType, creditType))
+                throw new InvalidOperationException($"Entry mode '{entryMode}' is only supported for Supplier <-> Customer Head or Agent entries.");
+
+            var normalizedDebitType = request.DebitPartyType.Trim().ToLowerInvariant();
+            var normalizedCreditType = request.CreditPartyType.Trim().ToLowerInvariant();
+            bool isDebitPartyDebitAction = entryMode != Journal.EntryModeDirectSettlement;
+
+            await ValidateEndpointForCreateAsync(debitType, request.DebitPartyId, request.Amount, isDebit: isDebitPartyDebitAction, cancellationToken);
+            await ValidateEndpointForCreateAsync(creditType, request.CreditPartyId, request.Amount, isDebit: entryMode == Journal.EntryModeDirectReversal, cancellationToken);
+
+            // 5. Duplicate creations detection (same user + same debit + same credit + same amount + same note + same mode within last 2 mins)
             var timeLimit = DateTime.UtcNow.AddMinutes(-2);
+            var expectedPendingRef = Journal.BuildTransferReference(journalNumber: null, entryMode);
             var isDuplicate = await _db.Journals.AnyAsync(j =>
                 j.CreatedBy == actorUserId &&
-                j.DebitPartyType == request.DebitPartyType &&
+                j.DebitPartyType == normalizedDebitType &&
                 j.DebitPartyId == request.DebitPartyId &&
-                j.CreditPartyType == request.CreditPartyType &&
+                j.CreditPartyType == normalizedCreditType &&
                 j.CreditPartyId == request.CreditPartyId &&
                 j.Amount == request.Amount &&
                 j.Note == request.Note &&
-                j.CreatedAt >= timeLimit,
+                j.CreatedAt >= timeLimit &&
+                (expectedPendingRef == null
+                    ? (j.TransferReference == null || !j.TransferReference.Contains("MODE:"))
+                    : (j.TransferReference != null && j.TransferReference.Contains(entryMode))),
                 cancellationToken
             );
 
@@ -95,9 +110,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var journal = new Journal
             {
                 JournalNumber = journalNumber,
-                DebitPartyType = request.DebitPartyType.ToLowerInvariant(),
+                TransferReference = expectedPendingRef,
+                DebitPartyType = normalizedDebitType,
                 DebitPartyId = request.DebitPartyId,
-                CreditPartyType = request.CreditPartyType.ToLowerInvariant(),
+                CreditPartyType = normalizedCreditType,
                 CreditPartyId = request.CreditPartyId,
                 Amount = request.Amount,
                 Note = request.Note,
@@ -177,28 +193,36 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }
                 }
 
-                Enum.TryParse<PartyType>(journal.DebitPartyType, true, out var debitPartyType);
-                Enum.TryParse<PartyType>(journal.CreditPartyType, true, out var creditPartyType);
+                if (!Enum.TryParse<PartyType>(journal.DebitPartyType, true, out var debitPartyType) ||
+                    !Enum.TryParse<PartyType>(journal.CreditPartyType, true, out var creditPartyType))
+                {
+                    throw new InvalidOperationException($"Unsupported journal party types '{journal.DebitPartyType}' -> '{journal.CreditPartyType}'.");
+                }
 
                 var debitRef = new PartyReference(debitPartyType, journal.DebitPartyId);
                 var creditRef = new PartyReference(creditPartyType, journal.CreditPartyId);
+                var entryMode = journal.GetEntryMode();
+                if (entryMode != Journal.EntryModeTransfer && !IsCrossPerspectiveSupplierClientPair(debitPartyType, creditPartyType))
+                    throw new InvalidOperationException($"Entry mode '{entryMode}' is not valid for '{journal.DebitPartyType} -> {journal.CreditPartyType}'.");
 
-                bool headDebited = false;
-                bool headCredited = false;
+                bool debitPartyCreditsWallet = entryMode == Journal.EntryModeDirectSettlement;
+                bool creditPartyCreditsWallet = entryMode != Journal.EntryModeDirectReversal;
+
+                var externalCompensations = new List<(PartyReference Party, bool WasCredit)>();
 
                 try
                 {
-                    // 5. External operations outside SQL transaction
+                    // 5. External operations outside SQL transaction (with deterministic idempotency keys)
                     if (debitRef.PartyType == PartyType.Head)
                     {
-                        await _walletTransferService.DebitAsync(debitRef, journal.Amount, $"Journal Entry Debit: {journal.JournalNumber}", cancellationToken);
-                        headDebited = true;
+                        await ExecuteExternalHeadMoveAsync(debitRef, journal.Amount, journal.JournalNumber, isCredit: debitPartyCreditsWallet, id, cancellationToken);
+                        externalCompensations.Add((debitRef, debitPartyCreditsWallet));
                     }
 
                     if (creditRef.PartyType == PartyType.Head)
                     {
-                        await _walletTransferService.CreditAsync(creditRef, journal.Amount, $"Journal Entry Credit: {journal.JournalNumber}", cancellationToken);
-                        headCredited = true;
+                        await ExecuteExternalHeadMoveAsync(creditRef, journal.Amount, journal.JournalNumber, isCredit: creditPartyCreditsWallet, id, cancellationToken);
+                        externalCompensations.Add((creditRef, creditPartyCreditsWallet));
                     }
 
                     // 6. SQL database updates committed atomically
@@ -221,11 +245,17 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         // Local wallet updates
                         if (debitRef.PartyType != PartyType.Head)
                         {
-                            await _walletTransferService.DebitAsync(debitRef, journal.Amount, journal.Note ?? "", ct);
+                            if (debitPartyCreditsWallet)
+                                await _walletTransferService.CreditAsync(debitRef, journal.Amount, journal.Note ?? "", ct);
+                            else
+                                await _walletTransferService.DebitAsync(debitRef, journal.Amount, journal.Note ?? "", ct);
                         }
                         if (creditRef.PartyType != PartyType.Head)
                         {
-                            await _walletTransferService.CreditAsync(creditRef, journal.Amount, journal.Note ?? "", ct);
+                            if (creditPartyCreditsWallet)
+                                await _walletTransferService.CreditAsync(creditRef, journal.Amount, journal.Note ?? "", ct);
+                            else
+                                await _walletTransferService.DebitAsync(creditRef, journal.Amount, journal.Note ?? "", ct);
                         }
 
                         // Local transaction logging
@@ -235,6 +265,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             creditRef,
                             journal.Amount,
                             actorUserId,
+                            entryMode,
+                            journal.Note,
                             ct
                         );
 
@@ -242,7 +274,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         innerJournal.Status = FinancialTransactionStatus.Approved;
                         innerJournal.ApprovedBy = actorUserId;
                         innerJournal.ApprovedAt = DateTime.UtcNow;
-                        innerJournal.TransferReference = journal.JournalNumber;
+                        innerJournal.TransferReference = Journal.BuildTransferReference(journal.JournalNumber, entryMode);
                         innerJournal.UpdatedAt = DateTime.UtcNow;
 
                         // Create Audit Log
@@ -253,9 +285,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             EntityType = "Journal",
                             EntityId = id.ToString(),
                             CorrelationId = Guid.NewGuid().ToString(),
-                            OldState = "Pending",
-                            NewState = "Approved",
-                            Reason = "Party transfer journal approved"
+                            OldState = $"Pending ({entryMode})",
+                            NewState = $"Approved ({entryMode})",
+                            Reason = $"Party transfer journal approved ({entryMode})"
                         };
                         _db.Add(auditLog);
 
@@ -267,27 +299,32 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 catch (Exception)
                 {
                     // Compensation block for external wallet moves if SQL transaction failed
-                    if (headDebited)
+                    foreach (var (party, wasCredit) in externalCompensations)
                     {
                         try
                         {
-                            await _walletTransferService.CreditAsync(debitRef, journal.Amount, $"Compensation for failed approval: {journal.JournalNumber}", cancellationToken);
+                            if (wasCredit)
+                            {
+                                await _walletTransferService.DebitAsync(
+                                    party,
+                                    journal.Amount,
+                                    $"Compensation for failed approval: {journal.JournalNumber}",
+                                    $"journal:{id}:comp-debit:{party.PartyId}",
+                                    cancellationToken);
+                            }
+                            else
+                            {
+                                await _walletTransferService.CreditAsync(
+                                    party,
+                                    journal.Amount,
+                                    $"Compensation for failed approval: {journal.JournalNumber}",
+                                    $"journal:{id}:comp-credit:{party.PartyId}",
+                                    cancellationToken);
+                            }
                         }
                         catch (Exception compEx)
                         {
-                            Console.WriteLine($"[CRITICAL RECONCILIATION NEEDED] Compensation credit back failed for Head ID {debitRef.PartyId}: {compEx.Message}");
-                        }
-                    }
-
-                    if (headCredited)
-                    {
-                        try
-                        {
-                            await _walletTransferService.DebitAsync(creditRef, journal.Amount, $"Compensation for failed approval: {journal.JournalNumber}", cancellationToken);
-                        }
-                        catch (Exception compEx)
-                        {
-                            Console.WriteLine($"[CRITICAL RECONCILIATION NEEDED] Compensation debit back failed for Head ID {creditRef.PartyId}: {compEx.Message}");
+                            Console.WriteLine($"[CRITICAL RECONCILIATION NEEDED] Compensation failed for Head ID {party.PartyId}: {compEx.Message}");
                         }
                     }
 
@@ -370,6 +407,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             var agents = await _db.Agents.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.GetFullName(), cancellationToken);
             var suppliers = await _db.Suppliers.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name, cancellationToken);
+            var banks = await _db.Banks.AsNoTracking().ToDictionaryAsync(b => b.Id, b => $"{b.BankName} ({b.AccountNumber})", cancellationToken);
+            var cashAccounts = await _db.Accounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Name, cancellationToken);
             var users = await _db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken);
 
             var heads = new Dictionary<long, string>();
@@ -395,14 +434,13 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var missingHeadIds = referencedHeadIds.Where(id => !heads.ContainsKey(id)).ToList();
             if (missingHeadIds.Any())
             {
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(1000));
-
                 foreach (var hId in missingHeadIds)
                 {
+                    using var perHeadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    perHeadCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
                     try
                     {
-                        var head = await _salesPortalClient.GetHeadByIdAsync(hId, timeoutCts.Token);
+                        var head = await _salesPortalClient.GetHeadByIdAsync(hId, perHeadCts.Token);
                         if (head != null)
                         {
                             var fullName = $"{head.FirstName} {head.LastName}".Trim();
@@ -421,8 +459,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var responses = new List<JournalEntryResponse>();
             foreach (var j in journals)
             {
-                string debitName = await ResolvePartyNameWithFallbackAsync(j.DebitPartyType, j.DebitPartyId, agents, suppliers, heads, cancellationToken);
-                string creditName = await ResolvePartyNameWithFallbackAsync(j.CreditPartyType, j.CreditPartyId, agents, suppliers, heads, cancellationToken);
+                string debitName = await ResolvePartyNameWithFallbackAsync(j.DebitPartyType, j.DebitPartyId, agents, suppliers, heads, banks, cashAccounts, cancellationToken);
+                string creditName = await ResolvePartyNameWithFallbackAsync(j.CreditPartyType, j.CreditPartyId, agents, suppliers, heads, banks, cashAccounts, cancellationToken);
 
                 users.TryGetValue(j.CreatedBy ?? 0, out var createdByName);
                 users.TryGetValue(j.ApprovedBy ?? 0, out var approvedByName);
@@ -430,7 +468,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 responses.Add(new JournalEntryResponse(
                     Id: j.Id,
                     JournalNumber: j.JournalNumber,
-                    TransferReference: j.TransferReference,
+                    TransferReference: j.GetCleanTransferReference(),
                     DebitPartyType: j.DebitPartyType,
                     DebitPartyId: j.DebitPartyId,
                     DebitPartyName: debitName,
@@ -447,7 +485,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     ApprovedAt: j.ApprovedAt,
                     CreatedAt: j.CreatedAt,
                     UpdatedAt: j.UpdatedAt,
-                    RowVersion: Convert.ToBase64String(j.RowVersion)
+                    RowVersion: Convert.ToBase64String(j.RowVersion),
+                    EntryMode: j.GetEntryMode()
                 ));
             }
 
@@ -460,6 +499,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             Dictionary<long, string> agents, 
             Dictionary<long, string> suppliers, 
             Dictionary<long, string> heads,
+            Dictionary<long, string> banks,
+            Dictionary<long, string> cashAccounts,
             CancellationToken cancellationToken)
         {
             if (string.Equals(partyType, "agent", StringComparison.OrdinalIgnoreCase))
@@ -481,6 +522,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 if (heads.TryGetValue(partyId, out var name)) return name;
                 var resolved = await ResolvePartyNameAsync(partyType, partyId, cancellationToken);
                 heads[partyId] = resolved;
+                return resolved;
+            }
+            if (string.Equals(partyType, "bank", StringComparison.OrdinalIgnoreCase))
+            {
+                if (banks.TryGetValue(partyId, out var name)) return name;
+                var resolved = await ResolvePartyNameAsync(partyType, partyId, cancellationToken);
+                banks[partyId] = resolved;
+                return resolved;
+            }
+            if (string.Equals(partyType, "cash", StringComparison.OrdinalIgnoreCase))
+            {
+                if (cashAccounts.TryGetValue(partyId, out var name)) return name;
+                var resolved = await ResolvePartyNameAsync(partyType, partyId, cancellationToken);
+                cashAccounts[partyId] = resolved;
                 return resolved;
             }
             return "Unknown";
@@ -517,7 +572,89 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     return $"Head #{partyId}";
                 }
             }
+            if (string.Equals(partyType, "bank", StringComparison.OrdinalIgnoreCase))
+            {
+                var bank = await _db.Banks.AsNoTracking().FirstOrDefaultAsync(x => x.Id == partyId, cancellationToken);
+                return bank != null ? $"{bank.BankName} ({bank.AccountNumber})" : $"Bank #{partyId}";
+            }
+            if (string.Equals(partyType, "cash", StringComparison.OrdinalIgnoreCase))
+            {
+                var account = await _db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == partyId, cancellationToken);
+                return account != null ? account.Name : $"Cash Account #{partyId}";
+            }
             return "Unknown";
+        }
+
+        private async Task ExecuteExternalHeadMoveAsync(
+            PartyReference headRef,
+            decimal amount,
+            string journalNumber,
+            bool isCredit,
+            long journalId,
+            CancellationToken cancellationToken)
+        {
+            if (isCredit)
+            {
+                await _walletTransferService.CreditAsync(
+                    headRef,
+                    amount,
+                    $"Journal Entry Credit: {journalNumber}",
+                    $"journal:{journalId}:credit:{headRef.PartyId}",
+                    cancellationToken);
+            }
+            else
+            {
+                await _walletTransferService.DebitAsync(
+                    headRef,
+                    amount,
+                    $"Journal Entry Debit: {journalNumber}",
+                    $"journal:{journalId}:debit:{headRef.PartyId}",
+                    cancellationToken);
+            }
+        }
+
+        private async Task ValidateEndpointForCreateAsync(PartyType partyType, long partyId, decimal amount, bool isDebit, CancellationToken cancellationToken)
+        {
+            if (partyType == PartyType.Supplier)
+            {
+                var exists = await _db.Suppliers.AsNoTracking().AnyAsync(s => s.Id == partyId && s.DeletedAt == null, cancellationToken);
+                if (!exists)
+                    throw new ArgumentException($"Supplier with ID {partyId} does not exist.");
+            }
+            else if (partyType == PartyType.Agent)
+            {
+                var exists = await _db.Agents.AsNoTracking().AnyAsync(a => a.Id == partyId, cancellationToken);
+                if (!exists)
+                    throw new ArgumentException($"Agent with ID {partyId} does not exist.");
+            }
+            else if (partyType == PartyType.Head)
+            {
+                var head = await _salesPortalClient.GetHeadByIdAsync(partyId, cancellationToken);
+                if (head == null)
+                    throw new ArgumentException($"Customer Head with ID {partyId} does not exist.");
+            }
+            else if (partyType == PartyType.Bank)
+            {
+                var bank = await _db.Banks.AsNoTracking().FirstOrDefaultAsync(b => b.Id == partyId, cancellationToken);
+                if (bank == null)
+                    throw new ArgumentException($"Bank account with ID {partyId} does not exist.");
+                if (!bank.IsActive)
+                    throw new InvalidOperationException($"Bank account '{bank.BankName}' is inactive.");
+                if (isDebit && bank.CurrentBalance < amount)
+                    throw new InvalidOperationException($"Insufficient balance in source bank '{bank.BankName}'. Available: {bank.CurrentBalance:0.000}, Required: {amount:0.000}");
+            }
+            else if (partyType == PartyType.Cash)
+            {
+                var account = await _db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == partyId, cancellationToken);
+                if (account == null)
+                    throw new ArgumentException($"Cash account with ID {partyId} does not exist.");
+                if (!account.IsActive)
+                    throw new InvalidOperationException($"Cash account '{account.Name}' is inactive.");
+                if (account.Type != AccountType.Cash)
+                    throw new InvalidOperationException($"Account '{account.Name}' is not a cash account.");
+                if (isDebit && !account.HasSufficientBalance(amount))
+                    throw new InvalidOperationException($"Insufficient balance in source cash account '{account.Name}'. Available: {account.CurrentBalance:0.000}, Required: {amount:0.000}");
+            }
         }
 
         private async Task<JournalEntryResponse> MapJournalToResponseAsync(Journal j, CancellationToken ct)
@@ -542,7 +679,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return new JournalEntryResponse(
                 Id: j.Id,
                 JournalNumber: j.JournalNumber,
-                TransferReference: j.TransferReference,
+                TransferReference: j.GetCleanTransferReference(),
                 DebitPartyType: j.DebitPartyType,
                 DebitPartyId: j.DebitPartyId,
                 DebitPartyName: debitName,
@@ -559,9 +696,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ApprovedAt: j.ApprovedAt,
                 CreatedAt: j.CreatedAt,
                 UpdatedAt: j.UpdatedAt,
-                RowVersion: Convert.ToBase64String(j.RowVersion)
+                RowVersion: Convert.ToBase64String(j.RowVersion),
+                EntryMode: j.GetEntryMode()
             );
         }
+
+        private static bool IsCrossPerspectiveSupplierClientPair(PartyType a, PartyType b)
+            => (a == PartyType.Supplier && (b == PartyType.Head || b == PartyType.Agent))
+               || ((a == PartyType.Head || a == PartyType.Agent) && b == PartyType.Supplier);
 
         private static bool IsSupportedCombination(PartyType debit, PartyType credit)
         {

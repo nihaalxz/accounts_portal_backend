@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Contracts.Staff;
 using TexasAccountsPortal.Infrastructure.Options;
 
 namespace TexasAccountsPortal.Infrastructure.Services
@@ -96,6 +97,61 @@ namespace TexasAccountsPortal.Infrastructure.Services
         {
             var response = await _httpClient.PutAsJsonAsync($"api/internal/staff/{id}/email", new { newEmail }, ct);
             await EnsureSuccessAsync(response, "HR email update", ct);
+        }
+
+        public async Task<List<StaffLeaveRequestResponse>> GetStaffLeaveRequestsAsync(
+            string portalType,
+            long portalUserId,
+            string? staffEmail,
+            CancellationToken ct = default)
+        {
+            var qs = $"portalType={Uri.EscapeDataString(portalType)}&portalUserId={portalUserId}" +
+                     (string.IsNullOrWhiteSpace(staffEmail) ? string.Empty : $"&staffEmail={Uri.EscapeDataString(staffEmail)}");
+            var response = await _httpClient.GetAsync($"api/internal/leave-requests?{qs}", ct);
+            await EnsureSuccessAsync(response, "Fetch leave requests", ct);
+            return await response.Content.ReadFromJsonAsync<List<StaffLeaveRequestResponse>>(JsonOptions, ct) ?? new();
+        }
+
+        public async Task<StaffLeaveRequestResponse> SubmitStaffLeaveRequestAsync(
+            MultipartFormDataContent formData,
+            CancellationToken ct = default)
+        {
+            var response = await _httpClient.PostAsync("api/internal/leave-requests", formData, ct);
+            await EnsureSuccessAsync(response, "Submit leave request", ct);
+            var created = await response.Content.ReadFromJsonAsync<StaffLeaveRequestResponse>(JsonOptions, ct);
+            return created ?? throw new InvalidOperationException("HR Portal returned an empty leave request response.");
+        }
+
+        public async Task<StaffLeaveRequestResponse> CancelStaffLeaveRequestAsync(
+            long id,
+            string portalType,
+            long portalUserId,
+            string? staffEmail,
+            CancellationToken ct = default)
+        {
+            var response = await _httpClient.PutAsJsonAsync(
+                $"api/internal/leave-requests/{id}/cancel",
+                new { portalType, portalUserId, staffEmail },
+                ct);
+            await EnsureSuccessAsync(response, "Cancel leave request", ct);
+            var updated = await response.Content.ReadFromJsonAsync<StaffLeaveRequestResponse>(JsonOptions, ct);
+            return updated ?? throw new InvalidOperationException("HR Portal returned an empty response.");
+        }
+
+        public async Task<(byte[] Bytes, string ContentType, string FileName)?> OpenLeaveProofAsync(
+            long leaveId,
+            long proofId,
+            CancellationToken ct = default)
+        {
+            var response = await _httpClient.GetAsync($"api/internal/leave-requests/{leaveId}/proofs/{proofId}", ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+            await EnsureSuccessAsync(response, "Download leave proof", ct);
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+            var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
+                ?? $"proof-{proofId}";
+            return (bytes, contentType, fileName);
         }
 
         private async Task EnsureSuccessAsync(HttpResponseMessage response, string operation, CancellationToken ct)

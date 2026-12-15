@@ -123,6 +123,23 @@ namespace TexasAccountsPortal.Domain.Entities
             UpdatedAt = DateTime.UtcNow;
         }
 
+        public void UpdatePaymentSource(
+            PaymentMethod paymentMethod,
+            long? sourceAccountId,
+            long? sourceBankId,
+            string? notes = null)
+        {
+            if (Status != ExpenseStatus.Draft && Status != ExpenseStatus.PendingApproval)
+                throw new InvalidOperationException("Only Draft or PendingApproval expenses can change payment source.");
+
+            PaymentMethod = paymentMethod;
+            SourceAccountId = sourceAccountId;
+            SourceBankId = sourceBankId;
+            if (!string.IsNullOrWhiteSpace(notes))
+                Notes = notes;
+            UpdatedAt = DateTime.UtcNow;
+        }
+
         public void Approve(long approvedByUserId, long postedTransactionId)
         {
             if (Status != ExpenseStatus.PendingApproval && Status != ExpenseStatus.Draft)

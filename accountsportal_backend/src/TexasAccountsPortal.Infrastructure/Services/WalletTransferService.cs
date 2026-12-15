@@ -30,10 +30,18 @@ namespace TexasAccountsPortal.Infrastructure.Services
             await CreditAsync(creditParty, amount, description, cancellationToken);
         }
 
+        public Task DebitAsync(
+            PartyReference party,
+            decimal amount,
+            string description,
+            CancellationToken cancellationToken)
+            => DebitAsync(party, amount, description, idempotencyKey: null, cancellationToken);
+
         public async Task DebitAsync(
             PartyReference party,
             decimal amount,
             string description,
+            string? idempotencyKey,
             CancellationToken cancellationToken)
         {
             switch (party.PartyType)
@@ -45,17 +53,31 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     await _localWallet.DebitSupplierWalletAsync(party.PartyId, amount, cancellationToken);
                     break;
                 case PartyType.Head:
-                    await _salesPortalWallet.DebitHeadWalletAsync(party.PartyId, amount, description, cancellationToken);
+                    await _salesPortalWallet.DebitHeadWalletAsync(party.PartyId, amount, description, idempotencyKey, cancellationToken);
+                    break;
+                case PartyType.Bank:
+                    await _localWallet.DebitBankBalanceAsync(party.PartyId, amount, cancellationToken);
+                    break;
+                case PartyType.Cash:
+                    await _localWallet.DebitCashAccountBalanceAsync(party.PartyId, amount, cancellationToken);
                     break;
                 default:
                     throw new ArgumentException($"Unsupported party type for debit: {party.PartyType}");
             }
         }
 
+        public Task CreditAsync(
+            PartyReference party,
+            decimal amount,
+            string description,
+            CancellationToken cancellationToken)
+            => CreditAsync(party, amount, description, idempotencyKey: null, cancellationToken);
+
         public async Task CreditAsync(
             PartyReference party,
             decimal amount,
             string description,
+            string? idempotencyKey,
             CancellationToken cancellationToken)
         {
             switch (party.PartyType)
@@ -67,7 +89,13 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     await _localWallet.CreditSupplierWalletAsync(party.PartyId, amount, cancellationToken);
                     break;
                 case PartyType.Head:
-                    await _salesPortalWallet.CreditHeadWalletAsync(party.PartyId, amount, description, cancellationToken);
+                    await _salesPortalWallet.CreditHeadWalletAsync(party.PartyId, amount, description, idempotencyKey, cancellationToken);
+                    break;
+                case PartyType.Bank:
+                    await _localWallet.CreditBankBalanceAsync(party.PartyId, amount, cancellationToken);
+                    break;
+                case PartyType.Cash:
+                    await _localWallet.CreditCashAccountBalanceAsync(party.PartyId, amount, cancellationToken);
                     break;
                 default:
                     throw new ArgumentException($"Unsupported party type for credit: {party.PartyType}");

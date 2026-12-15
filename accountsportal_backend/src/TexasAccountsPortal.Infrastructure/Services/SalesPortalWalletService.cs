@@ -15,7 +15,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             _salesPortalClient = salesPortalClient;
         }
 
-        public async Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+        public Task DebitHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+            => DebitHeadWalletAsync(headId, amount, reason, idempotencyKey: null, cancellationToken);
+
+        public async Task DebitHeadWalletAsync(long headId, decimal amount, string reason, string? idempotencyKey, CancellationToken cancellationToken)
         {
             try
             {
@@ -27,7 +30,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     attempt++;
                     try
                     {
-                        await _salesPortalClient.DebitHeadWalletAsync(headId, amount, reason, cancellationToken);
+                        await _salesPortalClient.DebitHeadWalletAsync(headId, amount, reason, idempotencyKey, cancellationToken);
                         break;
                     }
                     catch (HttpRequestException) when (attempt < maxRetry)
@@ -42,7 +45,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
         }
 
-        public async Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+        public Task CreditHeadWalletAsync(long headId, decimal amount, string reason, CancellationToken cancellationToken)
+            => CreditHeadWalletAsync(headId, amount, reason, idempotencyKey: null, cancellationToken);
+
+        public async Task CreditHeadWalletAsync(long headId, decimal amount, string reason, string? idempotencyKey, CancellationToken cancellationToken)
         {
             try
             {
@@ -53,7 +59,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     attempt++;
                     try
                     {
-                        await _salesPortalClient.CreditHeadWalletAsync(headId, amount, reason, cancellationToken);
+                        await _salesPortalClient.CreditHeadWalletAsync(headId, amount, reason, idempotencyKey, cancellationToken);
                         break;
                     }
                     catch (HttpRequestException) when (attempt < maxRetry)

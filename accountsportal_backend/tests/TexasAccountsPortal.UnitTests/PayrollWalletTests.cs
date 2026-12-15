@@ -540,6 +540,71 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(0m, afterSettlement.Wallets.Single().PeriodPaidAmount);
         }
 
+        [Fact]
+        public async Task ThreeStagePayoutWorkflow_HrSubmitsAmountDate_AccountantAssignsAccount_MasterApprovesAndDebits()
+        {
+            await using var db = CreateInMemoryContext();
+            var (masterId, normalId, cashId) = await SeedActorsAndCashAsync(db);
+            var service = CreateService(db);
+
+            var staff = await service.CreateSalaryProfileAsync(new CreateSalaryProfileRequest(
+                PortalType: "Account",
+                PortalUserId: 10L,
+                EmployeeCode: "EMP-10",
+                BasicSalary: 200m,
+                DefaultMonthlyIncentive: 0m,
+                Currency: "BHD",
+                EffectiveFrom: new DateTime(2026, 12, 1),
+                Remarks: null));
+
+            // 1. HR submits amount & date only (unassigned) -> PendingAccount, no Expense or balance debit
+            var created = await service.CreateSalaryPaymentAsync(new CreateSalaryPaymentRequest(
+                staff.Id, 12, 2026, 200m, 0m, 0m, 0m, 0m,
+                "Unassigned", null, null, null, new DateTime(2026, 12, 14), "PendingAccount", "December payout", "SalaryPayout"),
+                masterId);
+
+            Assert.Equal("PendingAccount", created.Status);
+            Assert.Equal("Unassigned", created.PaymentMethod);
+            Assert.Null(created.CashAccountId);
+            Assert.Null(created.BankAccountId);
+            Assert.Empty(await db.Expenses.Where(e => e.CorrelationId == $"SalaryPayout_{created.Id}").ToListAsync());
+            Assert.Equal(5000m, (await db.Accounts.SingleAsync(a => a.Id == cashId)).CurrentBalance);
+
+            // Guard: cannot approve to Paid before account assignment
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.UpdateSalaryPaymentStatusAsync(created.Id, new UpdateSalaryPaymentStatusRequest("Paid", null), masterId));
+
+            // 2. Normal Accountant assigns Cash Account -> moves to Pending & creates PendingApproval Expense; still no debit
+            var assigned = await service.AssignSalaryPaymentAccountAsync(
+                created.Id,
+                new AssignSalaryPaymentAccountRequest("Cash Account", cashId, null, "CHQ-101", "Use main cash"),
+                normalId);
+
+            Assert.Equal("Pending", assigned.Status);
+            Assert.Equal("Cash Account", assigned.PaymentMethod);
+            Assert.Equal(cashId, assigned.CashAccountId);
+            Assert.Equal("CHQ-101", assigned.TransactionReference);
+            Assert.Equal(5000m, (await db.Accounts.SingleAsync(a => a.Id == cashId)).CurrentBalance);
+
+            var linkedExpense = await db.Expenses.SingleOrDefaultAsync(e => e.CorrelationId == $"SalaryPayout_{created.Id}");
+            Assert.NotNull(linkedExpense);
+            Assert.Equal(ExpenseStatus.PendingApproval, linkedExpense!.Status);
+            Assert.Equal(cashId, linkedExpense.SourceAccountId);
+
+            // 3. Master Accountant performs final approval -> Paid, account debited, Expense approved, wallet updated
+            var paid = await service.UpdateSalaryPaymentStatusAsync(
+                created.Id,
+                new UpdateSalaryPaymentStatusRequest("Paid", "Approved for disbursement"),
+                masterId);
+
+            Assert.Equal("Paid", paid.Status);
+            Assert.Equal(4800m, (await db.Accounts.SingleAsync(a => a.Id == cashId)).CurrentBalance);
+
+            var approvedExpense = await db.Expenses.SingleAsync(e => e.CorrelationId == $"SalaryPayout_{created.Id}");
+            Assert.Equal(ExpenseStatus.Approved, approvedExpense.Status);
+            Assert.Single(await db.StaffWalletTransactions.Where(t => t.SalaryPaymentId == created.Id).ToListAsync());
+        }
+
         private sealed class FixedDocNoGenerator : IDocumentNumberGenerator
         {
             private int _seq = 1000;

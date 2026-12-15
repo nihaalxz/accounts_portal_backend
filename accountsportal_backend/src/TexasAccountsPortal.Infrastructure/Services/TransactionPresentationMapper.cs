@@ -420,17 +420,28 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 bool isSalaryTxn = t.ReferenceType == TransactionReferenceType.Salary || (t.Description != null && t.Description.Contains("Salary Payout", StringComparison.OrdinalIgnoreCase));
 
-                string narrative = t.TransactionType switch
+                bool isTransferRef = t.ReferenceType == TransactionReferenceType.Transfer;
+                string narrative;
+                if (isTransferRef && t.PaymentMethod == PaymentMethod.Wallet)
                 {
-                    FinancialTransactionType.Incoming => $"Received {t.Amount:N3} BHD from {fromName} via {paymentMethodStr} into {toName}.",
-                    FinancialTransactionType.Outgoing when isSalaryTxn => $"Paid {t.Amount:N3} BHD via {paymentMethodStr} from {fromName}.",
-                    FinancialTransactionType.Outgoing => $"Paid {t.Amount:N3} BHD to {toName} via {paymentMethodStr} from {fromName}.",
-                    _ => $"Transferred {t.Amount:N3} BHD from {fromName} to {toName} via {paymentMethodStr}."
-                };
+                    narrative = !string.IsNullOrWhiteSpace(displayDescription)
+                        ? $"{displayDescription} ({t.Amount:N3} BHD via {paymentMethodStr})"
+                        : $"Wallet transfer of {t.Amount:N3} BHD via {paymentMethodStr}.";
+                }
+                else
+                {
+                    narrative = t.TransactionType switch
+                    {
+                        FinancialTransactionType.Incoming => $"Received {t.Amount:N3} BHD from {fromName} via {paymentMethodStr} into {toName}.",
+                        FinancialTransactionType.Outgoing when isSalaryTxn => $"Paid {t.Amount:N3} BHD via {paymentMethodStr} from {fromName}.",
+                        FinancialTransactionType.Outgoing => $"Paid {t.Amount:N3} BHD to {toName} via {paymentMethodStr} from {fromName}.",
+                        _ => $"Transferred {t.Amount:N3} BHD from {fromName} to {toName} via {paymentMethodStr}."
+                    };
 
-                if (!string.IsNullOrWhiteSpace(displayDescription))
-                {
-                    narrative += $" ({displayDescription})";
+                    if (!string.IsNullOrWhiteSpace(displayDescription))
+                    {
+                        narrative += $" ({displayDescription})";
+                    }
                 }
 
                 // Reference Display & URL
@@ -468,7 +479,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         ? cleanRefId
                         : $"#{cleanRefId}";
 
-                    if (isSupplierRelated)
+                    if (isTransferRef)
+                    {
+                        refDisplayName = $"JOURNAL TRANSFER {formattedRefId}";
+                        refUrl = "/accounting/journals";
+                    }
+                    else if (isSupplierRelated)
                     {
                         refDisplayName = $"SUPPLIER PAYMENT {formattedRefId}";
                         refUrl = t.SupplierId.HasValue ? $"/suppliers/{t.SupplierId.Value}" : "/suppliers";

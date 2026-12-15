@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using TexasAccountsPortal.Contracts.Staff;
 
 namespace TexasAccountsPortal.Application.Interfaces
 {
@@ -12,6 +14,11 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateHrUserStatusAsync(long id, bool isActive, CancellationToken ct = default);
         Task UpdateHrUserRoleAsync(long id, string role, CancellationToken ct = default);
         Task UpdateHrUserEmailAsync(long id, string newEmail, CancellationToken ct = default);
+
+        Task<List<StaffLeaveRequestResponse>> GetStaffLeaveRequestsAsync(string portalType, long portalUserId, string? staffEmail, CancellationToken ct = default);
+        Task<StaffLeaveRequestResponse> SubmitStaffLeaveRequestAsync(MultipartFormDataContent formData, CancellationToken ct = default);
+        Task<StaffLeaveRequestResponse> CancelStaffLeaveRequestAsync(long id, string portalType, long portalUserId, string? staffEmail, CancellationToken ct = default);
+        Task<(byte[] Bytes, string ContentType, string FileName)?> OpenLeaveProofAsync(long leaveId, long proofId, CancellationToken ct = default);
     }
 
     public record HrUserResponse(

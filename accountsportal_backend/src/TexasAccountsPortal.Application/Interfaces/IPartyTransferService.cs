@@ -8,7 +8,9 @@ namespace TexasAccountsPortal.Application.Interfaces
     {
         Head = 1,
         Agent = 2,
-        Supplier = 3
+        Supplier = 3,
+        Bank = 4,
+        Cash = 5
     }
 
     public sealed record PartyReference(

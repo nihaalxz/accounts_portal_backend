@@ -8,7 +8,8 @@ namespace TexasAccountsPortal.Contracts.JournalEntries
         string CreditPartyType,
         long CreditPartyId,
         decimal Amount,
-        string? Note
+        string? Note,
+        string? EntryMode = null
     );
 
     public record JournalEntryResponse(
@@ -31,6 +32,7 @@ namespace TexasAccountsPortal.Contracts.JournalEntries
         DateTime? ApprovedAt,
         DateTime CreatedAt,
         DateTime UpdatedAt,
-        string? RowVersion
+        string? RowVersion,
+        string EntryMode = "transfer"
     );
 }

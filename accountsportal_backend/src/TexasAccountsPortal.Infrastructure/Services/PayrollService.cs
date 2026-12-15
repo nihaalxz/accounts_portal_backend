@@ -481,6 +481,44 @@ namespace TexasAccountsPortal.Infrastructure.Services
             );
         }
 
+        private async Task<(string PaymentMethod, long? CashAccountId, long? BankAccountId)> ResolvePaymentSourceAsync(
+            string? rawMethod,
+            long? rawCashAccountId,
+            long? rawBankAccountId,
+            CancellationToken ct)
+        {
+            var methodNormalized = rawMethod?.Trim();
+            if (string.Equals(methodNormalized, "Cash Account", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!rawCashAccountId.HasValue || rawCashAccountId.Value <= 0)
+                {
+                    throw new InvalidOperationException("CashAccountId is required for Cash Account payment method.");
+                }
+                var cashExists = await _dbContext.Accounts.AnyAsync(a => a.Id == rawCashAccountId.Value && a.DeletedAt == null && a.IsActive, ct);
+                if (!cashExists)
+                {
+                    throw new KeyNotFoundException($"Cash Account #{rawCashAccountId.Value} not found or inactive.");
+                }
+                return ("Cash Account", rawCashAccountId.Value, null);
+            }
+
+            if (string.Equals(methodNormalized, "Bank Account", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!rawBankAccountId.HasValue || rawBankAccountId.Value <= 0)
+                {
+                    throw new InvalidOperationException("BankAccountId is required for Bank Account payment method.");
+                }
+                var bankExists = await _dbContext.Banks.AnyAsync(b => b.Id == rawBankAccountId.Value && b.DeletedAt == null && b.IsActive, ct);
+                if (!bankExists)
+                {
+                    throw new KeyNotFoundException($"Bank Account #{rawBankAccountId.Value} not found or inactive.");
+                }
+                return ("Bank Account", null, rawBankAccountId.Value);
+            }
+
+            throw new InvalidOperationException("Invalid payment method. Supported: 'Cash Account', 'Bank Account'.");
+        }
+
         public async Task<SalaryPaymentResponse> CreateSalaryPaymentAsync(CreateSalaryPaymentRequest request, long paidByUserId, CancellationToken ct = default)
         {
             var profile = await _dbContext.StaffSalaryProfiles.FirstOrDefaultAsync(p => p.Id == request.SalaryProfileId, ct);
@@ -490,26 +528,32 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             var methodNormalized = request.PaymentMethod?.Trim();
-            long? cashAccountId = string.Equals(methodNormalized, "Cash Account", StringComparison.OrdinalIgnoreCase) ? request.CashAccountId : null;
-            long? bankAccountId = string.Equals(methodNormalized, "Bank Account", StringComparison.OrdinalIgnoreCase) ? request.BankAccountId : null;
+            bool hasNoMethod = string.IsNullOrWhiteSpace(methodNormalized)
+                || string.Equals(methodNormalized, "Unassigned", StringComparison.OrdinalIgnoreCase);
+            bool hasNoAccount = !request.CashAccountId.HasValue && !request.BankAccountId.HasValue;
 
-            if (string.Equals(methodNormalized, "Cash Account", StringComparison.OrdinalIgnoreCase))
+            string resolvedMethod;
+            long? cashAccountId = null;
+            long? bankAccountId = null;
+            string status;
+
+            if (hasNoMethod && hasNoAccount)
             {
-                if (!cashAccountId.HasValue)
-                {
-                    throw new InvalidOperationException("CashAccountId is required for Cash Account payment method.");
-                }
-            }
-            else if (string.Equals(methodNormalized, "Bank Account", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!bankAccountId.HasValue)
-                {
-                    throw new InvalidOperationException("BankAccountId is required for Bank Account payment method.");
-                }
+                // Stage 1 (HR submission): amount & date set, awaiting Normal Accountant to assign Cash/Bank account.
+                resolvedMethod = "Unassigned";
+                status = "PendingAccount";
             }
             else
             {
-                throw new InvalidOperationException("Invalid payment method. Supported: 'Cash Account', 'Bank Account'.");
+                (resolvedMethod, cashAccountId, bankAccountId) = await ResolvePaymentSourceAsync(
+                    request.PaymentMethod,
+                    request.CashAccountId,
+                    request.BankAccountId,
+                    ct);
+
+                var postingUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == paidByUserId, ct);
+                bool isMasterAccountant = postingUser != null && postingUser.IsMasterAccountant();
+                status = isMasterAccountant ? "Paid" : "Pending";
             }
 
             decimal netSalary = request.BasicSalary + request.Incentive + request.Bonus + request.Allowance - request.Deduction;
@@ -519,11 +563,6 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             var payoutType = NormalizePayoutType(request.PayoutType);
-
-            var postingUser = await _dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == paidByUserId, ct);
-            bool isMasterAccountant = postingUser != null && postingUser.IsMasterAccountant();
-
-            var status = isMasterAccountant ? "Paid" : "Pending";
 
             var payment = new SalaryPayment
             {
@@ -536,7 +575,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 Allowance = request.Allowance,
                 Deduction = request.Deduction,
                 NetSalary = netSalary,
-                PaymentMethod = methodNormalized!,
+                PaymentMethod = resolvedMethod,
                 CashAccountId = cashAccountId,
                 BankAccountId = bankAccountId,
                 TransactionReference = request.TransactionReference ?? string.Empty,
@@ -557,11 +596,75 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 await ExecuteAccountPayoutAsync(payment, ct);
                 await _dbContext.SaveChangesAsync(ct);
             }
-            else
+            else if (string.Equals(status, "Pending", StringComparison.OrdinalIgnoreCase))
             {
                 await CreatePendingSalaryExpenseAsync(payment, ct);
                 await _dbContext.SaveChangesAsync(ct);
             }
+
+            return (await GetSalaryPaymentByIdAsync(payment.Id, ct))!;
+        }
+
+        public async Task<SalaryPaymentResponse> AssignSalaryPaymentAccountAsync(long id, AssignSalaryPaymentAccountRequest request, long actionUserId, CancellationToken ct = default)
+        {
+            var payment = await _dbContext.SalaryPayments.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (payment == null)
+            {
+                throw new KeyNotFoundException($"Salary payment #{id} not found.");
+            }
+
+            if (string.Equals(payment.Status, "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Paid payroll is immutable and cannot be modified.");
+            }
+
+            if (string.Equals(payment.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Cancelled payroll cannot have an account assigned.");
+            }
+
+            var (resolvedMethod, cashAccountId, bankAccountId) = await ResolvePaymentSourceAsync(
+                request.PaymentMethod,
+                request.CashAccountId,
+                request.BankAccountId,
+                ct);
+
+            payment.PaymentMethod = resolvedMethod;
+            payment.CashAccountId = cashAccountId;
+            payment.BankAccountId = bankAccountId;
+            if (!string.IsNullOrWhiteSpace(request.TransactionReference))
+            {
+                payment.TransactionReference = request.TransactionReference.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(request.Remarks))
+            {
+                payment.Remarks = request.Remarks.Trim();
+            }
+
+            // Stage 2: Always remains in Pending state for Master Accountant final approval.
+            payment.Status = "Pending";
+            payment.UpdatedAt = DateTime.UtcNow;
+
+            var correlationId = $"SalaryPayout_{payment.Id}";
+            var existingExpense = await _dbContext.Expenses.FirstOrDefaultAsync(e => e.CorrelationId == correlationId, ct);
+            if (existingExpense != null)
+            {
+                if (existingExpense.Status == ExpenseStatus.Draft || existingExpense.Status == ExpenseStatus.PendingApproval)
+                {
+                    PaymentMethod payMethod = cashAccountId.HasValue ? PaymentMethod.Cash : PaymentMethod.Bank;
+                    existingExpense.UpdatePaymentSource(payMethod, cashAccountId, bankAccountId, payment.Remarks);
+                }
+            }
+            else
+            {
+                if (actionUserId > 0 && payment.PaidByUserId <= 0)
+                {
+                    payment.PaidByUserId = actionUserId;
+                }
+                await CreatePendingSalaryExpenseAsync(payment, ct);
+            }
+
+            await _dbContext.SaveChangesAsync(ct);
 
             return (await GetSalaryPaymentByIdAsync(payment.Id, ct))!;
         }
@@ -582,9 +685,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var targetStatus = request.Status?.Trim();
             if (string.Equals(targetStatus, "Paid", StringComparison.OrdinalIgnoreCase))
             {
+                if (string.Equals(payment.Status, "PendingAccount", StringComparison.OrdinalIgnoreCase)
+                    || (!payment.CashAccountId.HasValue && !payment.BankAccountId.HasValue))
+                {
+                    throw new InvalidOperationException("Cannot approve salary payout before a Cash Account or Bank Account is assigned.");
+                }
+
+                if (!string.Equals(payment.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException($"Only payouts in 'Pending' state can be approved (current status: '{payment.Status}').");
+                }
+
+                payment.PaidByUserId = actionUserId;
                 await ExecuteAccountPayoutAsync(payment, ct);
                 payment.Status = "Paid";
-                payment.PaidByUserId = actionUserId;
             }
             else if (string.Equals(targetStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
             {
@@ -598,7 +712,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
             else
             {
-                throw new InvalidOperationException("Only 'Paid' or 'Cancelled' status transitions are allowed for pending payroll.");
+                throw new InvalidOperationException("Only 'Paid' or 'Cancelled' status transitions are allowed.");
             }
 
             if (!string.IsNullOrWhiteSpace(request.Remarks))
@@ -674,6 +788,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         private async Task ExecuteAccountPayoutAsync(SalaryPayment payment, CancellationToken ct)
         {
+            if (!payment.CashAccountId.HasValue && !payment.BankAccountId.HasValue)
+            {
+                throw new InvalidOperationException("Cannot disburse salary payout without an assigned Cash Account or Bank Account.");
+            }
+
             decimal? balanceAfter = null;
             long? sourceAccountId = null;
             long? sourceBankId = null;

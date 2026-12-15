@@ -119,6 +119,15 @@ namespace TexasAccountsPortal.Domain.Entities
             UpdatedAt = DateTime.UtcNow;
         }
 
+        public void SetDescription(string? description)
+        {
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                Description = description.Trim();
+                UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
         public void Approve(long approvedBy)
         {
             if (Status != FinancialTransactionStatus.Pending)

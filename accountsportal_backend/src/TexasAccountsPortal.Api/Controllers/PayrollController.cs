@@ -186,11 +186,38 @@ namespace TexasAccountsPortal.Api.Controllers
         }
 
         /// <summary>
+        /// PUT /api/payroll/payments/{id}/assign-account
+        /// Normal/Master Accountant assigns the source Cash or Bank account to a pending HR payout,
+        /// moving it into Pending status for Master Accountant final approval.
+        /// </summary>
+        [HttpPut("payments/{id:long}/assign-account")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<SalaryPaymentResponse>> AssignSalaryPaymentAccount(
+            [FromRoute] long id,
+            [FromBody] AssignSalaryPaymentAccountRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var updated = await _payrollService.AssignSalaryPaymentAccountAsync(id, request, GetCurrentUserId(), ct);
+                return Ok(updated);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
         /// PUT /api/payroll/payments/{id}/status
-        /// Updates pending salary payment status to 'Paid' or 'Cancelled'.
+        /// Master Accountant updates pending salary payment status to 'Paid' or 'Cancelled'.
         /// </summary>
         [HttpPut("payments/{id:long}/status")]
-        [Authorize(Policy = "RequireAccountant")]
+        [Authorize(Policy = "RequireMasterAccountant")]
         public async Task<ActionResult<SalaryPaymentResponse>> UpdateSalaryPaymentStatus(
             [FromRoute] long id,
             [FromBody] UpdateSalaryPaymentStatusRequest request,

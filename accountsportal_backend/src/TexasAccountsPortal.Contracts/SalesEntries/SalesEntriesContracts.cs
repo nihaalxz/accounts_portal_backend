@@ -545,7 +545,8 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         int AgentCount,
         decimal TotalWallet,
         decimal TotalPositiveWallet = 0m,
-        decimal TotalNegativeWallet = 0m
+        decimal TotalNegativeWallet = 0m,
+        decimal TotalFinalizedProfit = 0m
     );
 
     public record UpdateHeadRequest(
@@ -633,7 +634,8 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         string? FailureReason = null,
         long? AccountsReceiptId = null,
         long? DestinationAccountId = null,
-        string? DestinationAccountName = null
+        string? DestinationAccountName = null,
+        long? HeadId = null
     );
 
     public record ReceiptDetailResponse(
@@ -662,7 +664,8 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         string? FailureReason = null,
         long? AccountsReceiptId = null,
         long? DestinationAccountId = null,
-        string? DestinationAccountName = null
+        string? DestinationAccountName = null,
+        string? AccountantNarration = null
     );
 
     public record CreateReceiptRequest(
@@ -1017,6 +1020,12 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         public string? Country { get; set; }
         public string? CountryName { get; set; }
     }
+
+    public record ReceiptPendingSummaryResponse(
+        int SalesPortalPendingCount,
+        int AccountsPortalPendingCount,
+        int TotalPendingCount
+    );
 
     public sealed class OpenDealsSummaryResponse
     {

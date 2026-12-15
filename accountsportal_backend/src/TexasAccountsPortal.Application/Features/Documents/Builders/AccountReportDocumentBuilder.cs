@@ -508,7 +508,7 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 if (t.SourceAccountId.HasValue && t.DestinationAccountId.HasValue)
                     return "CONTRA";
 
-                return t.SourceAccountId == entityId ? "DEPOSIT" : "WITHDRAWAL";
+                return t.DestinationAccountId == entityId ? "DEPOSIT" : "WITHDRAWAL";
             }
         }
 
