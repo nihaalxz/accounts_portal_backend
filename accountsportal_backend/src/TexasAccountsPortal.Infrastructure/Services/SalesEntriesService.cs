@@ -1607,6 +1607,42 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.SupplierName
             )).ToList();
 
+            var srRecipientNames = new Dictionary<(RecipientType, long), string>();
+            var srAgentIds = rawSalesReturns.Where(r => r.RecipientType == RecipientType.Agent && r.RecipientId > 0).Select(r => r.RecipientId).Distinct().ToList();
+            if (srAgentIds.Any())
+            {
+                var srAgents = await dbCtx.Agents.AsNoTracking().Where(a => srAgentIds.Contains(a.Id)).Select(a => new { a.Id, a.FirstName, a.LastName }).ToListAsync(ct);
+                foreach (var a in srAgents)
+                {
+                    var name = $"{a.FirstName} {a.LastName}".Trim();
+                    if (!string.IsNullOrWhiteSpace(name)) srRecipientNames[(RecipientType.Agent, a.Id)] = name;
+                }
+            }
+            var srHeadIds = rawSalesReturns.Where(r => r.RecipientType == RecipientType.Head && r.RecipientId > 0).Select(r => r.RecipientId).Distinct().ToList();
+            if (srHeadIds.Any() && _salesPortalClient != null)
+            {
+                try
+                {
+                    using var srHeadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    srHeadCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+                    var srHeadTasks = srHeadIds.Select(async id =>
+                    {
+                        try
+                        {
+                            var h = await _salesPortalClient.GetHeadByIdAsync(id, srHeadCts.Token);
+                            var name = h != null ? $"{h.FirstName} {h.LastName}".Trim() : null;
+                            return (id, name);
+                        }
+                        catch { return (id, (string?)null); }
+                    });
+                    foreach (var (id, name) in await Task.WhenAll(srHeadTasks))
+                    {
+                        if (!string.IsNullOrWhiteSpace(name)) srRecipientNames[(RecipientType.Head, id)] = name!;
+                    }
+                }
+                catch { }
+            }
+
             var salesReturns = rawSalesReturns.Select(r => new SalesReturnResponse(
                 r.Id,
                 r.DocumentNumber,
@@ -1629,7 +1665,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 r.CorrelationId,
                 r.CreatedAt,
                 r.UpdatedAt,
-                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null
+                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null,
+                srRecipientNames.TryGetValue((r.RecipientType, r.RecipientId), out var srRecName) ? srRecName : null
             )).ToList();
 
             var purchaseReturns = rawPurchaseReturns.Select(r => new PurchaseReturnResponse(

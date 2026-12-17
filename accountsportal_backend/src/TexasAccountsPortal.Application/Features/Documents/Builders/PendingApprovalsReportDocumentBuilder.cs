@@ -18,6 +18,7 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 {
     private readonly IAccountsDbContext _dbContext;
     private readonly DocumentOptions _options;
+    private readonly ISalesPortalClient? _salesPortalClient;
 
     private static readonly HashSet<string> SupportedTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -46,10 +47,12 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
 
     public PendingApprovalsReportDocumentBuilder(
         IAccountsDbContext dbContext,
-        IOptions<DocumentOptions> options)
+        IOptions<DocumentOptions> options,
+        ISalesPortalClient? salesPortalClient = null)
     {
         _dbContext = dbContext;
         _options = options.Value ?? new DocumentOptions();
+        _salesPortalClient = salesPortalClient;
     }
 
     private static string NormalizeType(string type)
@@ -393,16 +396,58 @@ public class PendingApprovalsReportDocumentBuilder : IDocumentBuilder
         }
 
         var srList = await srQuery.ToListAsync(ct);
+        var srAgentNames = new Dictionary<long, string>();
+        var srHeadNames = new Dictionary<long, string>();
+        var srAgentIds = srList.Where(s => s.RecipientType == RecipientType.Agent && s.RecipientId > 0).Select(s => s.RecipientId).Distinct().ToList();
+        if (srAgentIds.Any())
+        {
+            var srAgents = await _dbContext.Agents.AsNoTracking().Where(a => srAgentIds.Contains(a.Id)).Select(a => new { a.Id, a.FirstName, a.LastName }).ToListAsync(ct);
+            foreach (var a in srAgents)
+            {
+                var name = $"{a.FirstName} {a.LastName}".Trim();
+                if (!string.IsNullOrWhiteSpace(name)) srAgentNames[a.Id] = name;
+            }
+        }
+        var srHeadIds = srList.Where(s => s.RecipientType == RecipientType.Head && s.RecipientId > 0).Select(s => s.RecipientId).Distinct().ToList();
+        if (srHeadIds.Any() && _salesPortalClient != null)
+        {
+            try
+            {
+                using var headCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                headCts.CancelAfter(TimeSpan.FromMilliseconds(3000));
+                foreach (var hid in srHeadIds)
+                {
+                    try
+                    {
+                        var h = await _salesPortalClient.GetHeadByIdAsync(hid, headCts.Token);
+                        var name = h != null ? $"{h.FirstName} {h.LastName}".Trim() : null;
+                        if (!string.IsNullOrWhiteSpace(name)) srHeadNames[hid] = name!;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         foreach (var sr in srList)
         {
             usersDict.TryGetValue(sr.RequestedByUserId, out var submitter);
+            string partyDisplay = $"{sr.RecipientType} #{sr.RecipientId}";
+            if (sr.RecipientType == RecipientType.Agent && srAgentNames.TryGetValue(sr.RecipientId, out var agName))
+            {
+                partyDisplay = agName;
+            }
+            else if (sr.RecipientType == RecipientType.Head && srHeadNames.TryGetValue(sr.RecipientId, out var hdName))
+            {
+                partyDisplay = hdName;
+            }
 
             auditEntries.Add(new AuditRowItem
             {
                 Date = isRejectedStatus ? (sr.RejectedAt ?? sr.RequestedAt) : (sr.ApprovedAt ?? sr.RequestedAt),
                 Category = "SALES RETURN",
                 DocumentNo = sr.DocumentNumber ?? $"SR-{sr.Id}",
-                Party = $"{sr.RecipientType} #{sr.RecipientId}",
+                Party = partyDisplay,
                 Description = !string.IsNullOrWhiteSpace(sr.Reason) ? sr.Reason.Trim() : (!string.IsNullOrWhiteSpace(sr.OriginalSaleReference) ? sr.OriginalSaleReference.Trim() : "—"),
                 Amount = sr.Amount,
                 SubmittedBy = submitter ?? $"Staff #{sr.RequestedByUserId}",

@@ -107,8 +107,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .Where(u => userIds.Contains(u.Id))
                 .ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken);
 
-            return items.Select(p => MapToSalesResponse(p,
-                users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null));
+            var recipientNames = await ResolveSalesReturnRecipientNamesAsync(items, cancellationToken);
+
+            return items.Select(p => MapToSalesResponse(
+                p,
+                users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null,
+                recipientNames.TryGetValue((p.RecipientType, p.RecipientId), out var recName) ? recName : null));
         }
 
         private Task<string?> ResolveUserNameAsync(long userId, CancellationToken cancellationToken) =>
@@ -200,7 +204,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (sr == null) return null;
 
             var creatorName = await ResolveUserNameAsync(sr.RequestedByUserId, cancellationToken);
-            return MapToSalesResponse(sr, creatorName);
+            var recipientNames = await ResolveSalesReturnRecipientNamesAsync(new[] { sr }, cancellationToken);
+            var recipientName = recipientNames.TryGetValue((sr.RecipientType, sr.RecipientId), out var recName) ? recName : null;
+            return MapToSalesResponse(sr, creatorName, recipientName);
         }
 
         public async Task<SupplierPaymentResponse> PostSupplierPaymentAsync(
@@ -541,7 +547,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         return await _approvalService.ApproveSalesReturnAsync(salesReturn.Id, createdBy, null, ct);
                     }
 
-                    return MapToSalesResponse(salesReturn, user.Name);
+                    var recipientNames = await ResolveSalesReturnRecipientNamesAsync(new[] { salesReturn }, ct);
+                    var recipientName = recipientNames.TryGetValue((salesReturn.RecipientType, salesReturn.RecipientId), out var recName) ? recName : null;
+                    return MapToSalesResponse(salesReturn, user.Name, recipientName);
                 }, cancellationToken);
             }, cancellationToken);
         }
@@ -854,7 +862,107 @@ namespace TexasAccountsPortal.Infrastructure.Services
             );
         }
 
-        private static SalesReturnResponse MapToSalesResponse(SalesReturn r, string? creatorName)
+        private async Task<Dictionary<(RecipientType Type, long Id), string>> ResolveSalesReturnRecipientNamesAsync(
+            IEnumerable<SalesReturn> items,
+            CancellationToken cancellationToken)
+        {
+            var result = new Dictionary<(RecipientType, long), string>();
+            var itemList = items.ToList();
+            if (itemList.Count == 0) return result;
+
+            var agentIds = itemList
+                .Where(x => x.RecipientType == RecipientType.Agent && x.RecipientId > 0)
+                .Select(x => x.RecipientId)
+                .Distinct()
+                .ToList();
+
+            if (agentIds.Count > 0)
+            {
+                var agents = await _dbContext.Agents
+                    .AsNoTracking()
+                    .Where(a => agentIds.Contains(a.Id))
+                    .Select(a => new { a.Id, a.FirstName, a.LastName })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var a in agents)
+                {
+                    var fullName = $"{a.FirstName} {a.LastName}".Trim();
+                    if (!string.IsNullOrWhiteSpace(fullName))
+                    {
+                        result[(RecipientType.Agent, a.Id)] = fullName;
+                    }
+                }
+            }
+
+            var headIds = itemList
+                .Where(x => x.RecipientType == RecipientType.Head && x.RecipientId > 0)
+                .Select(x => x.RecipientId)
+                .Distinct()
+                .ToList();
+
+            if (headIds.Count > 0)
+            {
+                try
+                {
+                    using var headCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    headCts.CancelAfter(TimeSpan.FromMilliseconds(3500));
+
+                    if (headIds.Count > 5)
+                    {
+                        try
+                        {
+                            var headsPage = await _salesPortalClient.GetHeadsAsync(1, 5000, null, null, headCts.Token);
+                            if (headsPage?.Items != null)
+                            {
+                                var headSet = new HashSet<long>(headIds);
+                                foreach (var h in headsPage.Items)
+                                {
+                                    if (!headSet.Contains(h.Id)) continue;
+                                    var fullName = $"{h.FirstName} {h.LastName}".Trim();
+                                    if (!string.IsNullOrWhiteSpace(fullName))
+                                    {
+                                        result[(RecipientType.Head, h.Id)] = fullName;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    var missingHeadIds = headIds.Where(id => !result.ContainsKey((RecipientType.Head, id))).ToList();
+                    if (missingHeadIds.Count > 0)
+                    {
+                        var detailTasks = missingHeadIds.Select(async id =>
+                        {
+                            try
+                            {
+                                var detail = await _salesPortalClient.GetHeadByIdAsync(id, headCts.Token);
+                                var fullName = detail != null ? $"{detail.FirstName} {detail.LastName}".Trim() : null;
+                                return (id, fullName);
+                            }
+                            catch
+                            {
+                                return (id, (string?)null);
+                            }
+                        });
+
+                        var resolved = await Task.WhenAll(detailTasks);
+                        foreach (var (id, fullName) in resolved)
+                        {
+                            if (!string.IsNullOrWhiteSpace(fullName))
+                            {
+                                result[(RecipientType.Head, id)] = fullName!;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            return result;
+        }
+
+        private static SalesReturnResponse MapToSalesResponse(SalesReturn r, string? creatorName, string? recipientName = null)
         {
             return new SalesReturnResponse(
                 r.Id,
@@ -878,7 +986,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 r.CorrelationId,
                 r.CreatedAt,
                 r.UpdatedAt,
-                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null
+                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null,
+                recipientName
             );
         }
     }
