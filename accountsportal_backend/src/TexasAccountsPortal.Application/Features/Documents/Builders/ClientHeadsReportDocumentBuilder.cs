@@ -96,6 +96,8 @@ public class ClientHeadsReportDocumentBuilder : IDocumentBuilder
             allHeads = allHeads.Where(h => h.Wallet > 0m).ToList();
         else if (balanceFilter == "negative")
             allHeads = allHeads.Where(h => h.Wallet < 0m).ToList();
+        else if (balanceFilter is "nonzero" or "non-zero" or "exclude-zero" or "excludezero")
+            allHeads = allHeads.Where(h => h.Wallet != 0m).ToList();
         else if (balanceFilter == "zero")
             allHeads = allHeads.Where(h => h.Wallet == 0m).ToList();
 
@@ -103,6 +105,7 @@ public class ClientHeadsReportDocumentBuilder : IDocumentBuilder
         {
             "positive" => "Filtered View: Positive Wallet Balances Only (Credit Held > 0.000 BHD)",
             "negative" => "Filtered View: Negative Wallet Balances Only (Receivable Debit < 0.000 BHD)",
+            "nonzero" or "non-zero" or "exclude-zero" or "excludezero" => "Filtered View: Positive & Negative Balances Only (Excluding Zero)",
             "zero" => "Filtered View: Zero Balance Parties Only (0.000 BHD)",
             _ => "All Registered Customer & Agency Partner Balances"
         };
