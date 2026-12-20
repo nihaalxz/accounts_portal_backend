@@ -9,18 +9,21 @@ namespace TexasAccountsPortal.Contracts.VisaMaster
         bool IsActive,
         int PackagesCount,
         DateTime CreatedAt,
-        DateTime? UpdatedAt
+        DateTime? UpdatedAt,
+        bool HandledByOperations = false
     );
 
     public record CreateVisaCountryRequest(
         string Name,
-        string? Code
+        string? Code,
+        bool HandledByOperations = false
     );
 
     public record UpdateVisaCountryRequest(
         string Name,
         string? Code,
-        bool IsActive
+        bool IsActive,
+        bool HandledByOperations = false
     );
 
     public record VisaPackageResponse(

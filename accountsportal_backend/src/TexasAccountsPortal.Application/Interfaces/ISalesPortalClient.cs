@@ -63,6 +63,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<System.Collections.Generic.IEnumerable<SalesmanProfitRecordResponse>> GetSalesmanProfitRecordsAsync(long salesmanId, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
         Task UpdatePaymentStatusAsync(string serviceType, string id, string status, string? paymentReference = null, CancellationToken cancellationToken = default);
         Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, CancellationToken cancellationToken = default);
+        Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, string? targetProcessingStatus, CancellationToken cancellationToken = default)
+            => UpdateBookingProcessingStatusAsync(serviceType, id, status, cancellationToken);
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, CancellationToken cancellationToken = default);
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>(null);

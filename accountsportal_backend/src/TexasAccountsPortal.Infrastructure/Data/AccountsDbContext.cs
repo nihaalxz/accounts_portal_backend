@@ -52,6 +52,10 @@ namespace TexasAccountsPortal.Infrastructure.Data
         // Per-User Email Integration
         public DbSet<UserEmailAccount> UserEmailAccounts => Set<UserEmailAccount>();
 
+        // Outstanding Payables
+        public DbSet<OutstandingPayableProfile> OutstandingPayableProfiles => Set<OutstandingPayableProfile>();
+        public DbSet<OutstandingPayableAdjustment> OutstandingPayableAdjustments => Set<OutstandingPayableAdjustment>();
+
         // Explicit IAccountsDbContext implementations to satisfy signature matching
         IQueryable<AccountsUser> IAccountsDbContext.Users => Users;
         IQueryable<Bank> IAccountsDbContext.Banks => Banks;
@@ -92,6 +96,10 @@ namespace TexasAccountsPortal.Infrastructure.Data
 
         // Per-User Email Integration
         IQueryable<UserEmailAccount> IAccountsDbContext.UserEmailAccounts => UserEmailAccounts;
+
+        // Outstanding Payables explicit interface implementations
+        IQueryable<OutstandingPayableProfile> IAccountsDbContext.OutstandingPayableProfiles => OutstandingPayableProfiles;
+        IQueryable<OutstandingPayableAdjustment> IAccountsDbContext.OutstandingPayableAdjustments => OutstandingPayableAdjustments;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

@@ -1290,6 +1290,116 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.ToTable("outbox_messages", (string)null);
                 });
 
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.OutstandingPayableAdjustment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AdjustmentType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("CreatedBy")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("DeltaAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<long>("ExpenseHeaderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NewDueAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<decimal>("PreviousDueAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpenseHeaderId", "CreatedAt");
+
+                    b.ToTable("outstanding_payable_adjustments", (string)null);
+                });
+
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.OutstandingPayableProfile", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("CreatedBy")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ExpenseHeaderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<decimal?>("InstallmentAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<bool>("IsPaused")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("NextDueDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<decimal>("OpeningPaidAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<string>("PayableType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("TotalDueAmount")
+                        .HasColumnType("decimal(19,3)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpenseHeaderId")
+                        .IsUnique();
+
+                    b.HasIndex("NextDueDate");
+
+                    b.HasIndex("PayableType");
+
+                    b.ToTable("outstanding_payable_profiles", (string)null);
+                });
+
             modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.PayrollSetting", b =>
                 {
                     b.Property<long>("Id")
@@ -2238,6 +2348,9 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("HandledByOperations")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -2311,6 +2424,28 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .HasForeignKey("JournalEntryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.OutstandingPayableAdjustment", b =>
+                {
+                    b.HasOne("TexasAccountsPortal.Domain.Entities.ExpenseHeader", "ExpenseHeader")
+                        .WithMany()
+                        .HasForeignKey("ExpenseHeaderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ExpenseHeader");
+                });
+
+            modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.OutstandingPayableProfile", b =>
+                {
+                    b.HasOne("TexasAccountsPortal.Domain.Entities.ExpenseHeader", "ExpenseHeader")
+                        .WithMany()
+                        .HasForeignKey("ExpenseHeaderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ExpenseHeader");
                 });
 
             modelBuilder.Entity("TexasAccountsPortal.Domain.Entities.SalaryPayment", b =>

@@ -1930,7 +1930,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             // If attempting to unlock a closed deal, require master_accountant
-            if (cleanStatus != "completed" && cleanStatus != "closed" && cleanStatus != "deal_closed" && cleanStatus != "locked" && !isMasterAccountant)
+            var isClosingRequest = cleanStatus == "completed" || cleanStatus == "closed" || cleanStatus == "deal_closed" || cleanStatus == "locked";
+            if (!isClosingRequest && !isMasterAccountant)
             {
                 var isClosed = await GetBookingIsDealClosedAsync(serviceType, id, ct);
                 if (isClosed)
@@ -1939,7 +1940,90 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
-            await _salesPortalClient.UpdateBookingProcessingStatusAsync(serviceType, id, cleanStatus, ct);
+            string? targetProcessingStatus = null;
+            if (isClosingRequest)
+            {
+                targetProcessingStatus = await ResolveTargetProcessingStatusOnDealCloseAsync(serviceType, id, ct);
+            }
+
+            await _salesPortalClient.UpdateBookingProcessingStatusAsync(serviceType, id, cleanStatus, targetProcessingStatus, ct);
+        }
+
+        private async Task<string?> ResolveTargetProcessingStatusOnDealCloseAsync(string serviceType, long id, CancellationToken ct)
+        {
+            var normType = (serviceType ?? string.Empty).Trim().ToLowerInvariant().Replace("-", "_");
+            switch (normType)
+            {
+                case "flight_booking":
+                case "flights":
+                case "flight":
+                    return "success";
+
+                case "hotel_booking":
+                case "hotels":
+                case "hotel":
+                case "holiday_package":
+                case "holiday_packages":
+                case "holiday":
+                case "holidays":
+                case "vfs_appointment":
+                case "vfs_appointments":
+                case "vfs":
+                case "transportation":
+                case "transportations":
+                case "transport":
+                case "other_service":
+                case "other_services":
+                case "other":
+                    return "completed";
+
+                case "visa_application":
+                case "visa":
+                case "visas":
+                {
+                    var visa = await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct);
+                    if (visa == null)
+                    {
+                        return null;
+                    }
+
+                    bool handledByOperations = false;
+                    if (_dbContextFactory != null)
+                    {
+                        await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
+                        VisaCountry? country = null;
+                        if (visa.CountryId > 0)
+                        {
+                            country = await db.VisaCountries
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(c => c.Id == visa.CountryId, ct);
+                        }
+
+                        var rawName = (visa.CountryName ?? visa.Country)?.Trim();
+                        if (country == null && !string.IsNullOrWhiteSpace(rawName))
+                        {
+                            var upperName = rawName.ToUpperInvariant();
+                            country = await db.VisaCountries
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(c => c.Name.ToUpper() == upperName, ct);
+                        }
+
+                        if (country != null)
+                        {
+                            handledByOperations = country.HandledByOperations;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(rawName))
+                        {
+                            handledByOperations = string.Equals(rawName, "BAHRAIN", StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    return handledByOperations ? null : "approved";
+                }
+
+                default:
+                    return null;
+            }
         }
 
         public async Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, long userId, bool isMasterAccountant, CancellationToken ct)

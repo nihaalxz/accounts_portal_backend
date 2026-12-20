@@ -36,7 +36,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     c.IsActive,
                     c.Packages.Count,
                     c.CreatedAt,
-                    c.UpdatedAt
+                    c.UpdatedAt,
+                    c.HandledByOperations
                 ))
                 .ToListAsync(ct);
         }
@@ -52,7 +53,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     x.IsActive,
                     x.Packages.Count,
                     x.CreatedAt,
-                    x.UpdatedAt
+                    x.UpdatedAt,
+                    x.HandledByOperations
                 ))
                 .FirstOrDefaultAsync(ct);
 
@@ -71,6 +73,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 Name = request.Name.Trim(),
                 Code = request.Code?.Trim().ToUpperInvariant(),
                 IsActive = true,
+                HandledByOperations = request.HandledByOperations,
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -84,7 +87,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 country.IsActive,
                 0,
                 country.CreatedAt,
-                country.UpdatedAt
+                country.UpdatedAt,
+                country.HandledByOperations
             );
         }
 
@@ -101,6 +105,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             country.Name = request.Name.Trim();
             country.Code = request.Code?.Trim().ToUpperInvariant();
             country.IsActive = request.IsActive;
+            country.HandledByOperations = request.HandledByOperations;
             country.UpdatedAt = DateTime.UtcNow;
 
             await _db.SaveChangesAsync(ct);
@@ -114,7 +119,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 country.IsActive,
                 packagesCount,
                 country.CreatedAt,
-                country.UpdatedAt
+                country.UpdatedAt,
+                country.HandledByOperations
             );
         }
 

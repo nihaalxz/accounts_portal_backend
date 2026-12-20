@@ -221,6 +221,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }
                     else
                     {
+                        var categoryHeader = await _db.ExpenseHeaders
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(h => h.Id == expense.ExpenseCategoryId, ct);
+                        await LiabilityPayableGuardHelper.ValidatePaymentWithinRemainingDueAsync(_db, categoryHeader, expense.Amount, ct);
+
                         var engineResult = await _paymentEngine.ProcessExpenseApprovalAsync(expense, actorUserId, ct);
 
                         expense.Approve(actorUserId, engineResult.FinancialTransactionId);

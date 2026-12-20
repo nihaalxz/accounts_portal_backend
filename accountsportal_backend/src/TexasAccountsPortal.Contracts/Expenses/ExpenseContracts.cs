@@ -2,10 +2,21 @@ using System;
 
 namespace TexasAccountsPortal.Contracts.Expenses
 {
+    public record OutstandingPayableSetupDto(
+        string PayableType,
+        decimal TotalDueAmount,
+        decimal OpeningPaidAmount,
+        decimal? InstallmentAmount,
+        DateTime? NextDueDate,
+        string? Frequency,
+        string? Notes
+    );
+
     public record CreateExpenseHeaderRequest(
         string Name,
         string Category, // "Asset", "Liability", "Income", "Capital", "Expenses"
-        string? Description
+        string? Description,
+        OutstandingPayableSetupDto? PayableSetup = null
     );
 
     public record ExpenseHeaderResponse(

@@ -694,9 +694,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
         }
 
-        public async Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, CancellationToken cancellationToken = default)
+        public Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, CancellationToken cancellationToken = default)
+            => UpdateBookingProcessingStatusAsync(serviceType, id, status, null, cancellationToken);
+
+        public async Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, string? targetProcessingStatus, CancellationToken cancellationToken = default)
         {
-            var payload = new { status = status };
+            var payload = new { status = status, targetProcessingStatus = targetProcessingStatus };
             var response = await _httpClient.PostAsJsonAsync($"api/internal/operations/bookings/{Uri.EscapeDataString(serviceType)}/{id}/processing-status", payload, cancellationToken);
             response.EnsureSuccessStatusCode();
         }

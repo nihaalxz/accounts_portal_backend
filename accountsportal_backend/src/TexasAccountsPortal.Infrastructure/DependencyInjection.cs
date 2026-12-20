@@ -171,6 +171,7 @@ namespace TexasAccountsPortal.Infrastructure
             });
             services.AddScoped<ISalesEntriesService, SalesEntriesService>();
             services.AddScoped<IVisaMasterService, VisaMasterService>();
+            services.AddScoped<IOutstandingPayablesService, OutstandingPayablesService>();
             services.AddScoped<IPayrollService, PayrollService>();
 
             // Private per-user Email Integration (Google OAuth + IMAP/SMTP + AI Drafts)

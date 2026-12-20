@@ -58,7 +58,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             var instruction = _postingRuleResolver.ResolveInstruction(categoryHeader.Category ?? "Expenses");
 
-            // 3. Pre-creation Balance Validation (Only for Outgoing transactions requiring balance checks)
+            // 3. Pre-creation Balance Validation & Liability Due Cap Check
+            await LiabilityPayableGuardHelper.ValidatePaymentWithinRemainingDueAsync(_db, categoryHeader, request.Amount, cancellationToken);
             if (instruction.Direction == FinancialDirection.Outgoing && instruction.RequiresBalanceCheck)
             {
                 await _balanceService.ValidateSufficientBalanceAsync(
@@ -286,6 +287,17 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                 _db.Add(header);
                 await _db.SaveChangesAsync(cancellationToken);
+
+                if (string.Equals(header.Category, "Liability", StringComparison.OrdinalIgnoreCase) && request.PayableSetup != null)
+                {
+                    LiabilityPayableGuardHelper.AttachInitialSchedule(
+                        _db,
+                        header.Id,
+                        request.PayableSetup,
+                        actorUserId,
+                        "Initial due configured on header creation");
+                    await _db.SaveChangesAsync(cancellationToken);
+                }
 
                 return MapHeaderToResponse(header);
             }

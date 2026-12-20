@@ -48,6 +48,10 @@ namespace TexasAccountsPortal.Application.Interfaces
         // Per-User Email Integration
         IQueryable<UserEmailAccount> UserEmailAccounts { get; }
 
+        // Outstanding Payables (1-to-1 Liability Header Profiles & Adjustments)
+        IQueryable<OutstandingPayableProfile> OutstandingPayableProfiles { get; }
+        IQueryable<OutstandingPayableAdjustment> OutstandingPayableAdjustments { get; }
+
         void Add<T>(T entity) where T : class;
         void Remove<T>(T entity) where T : class;
         ValueTask<T?> FindAsync<T>(object[] keyValues, CancellationToken cancellationToken) where T : class;

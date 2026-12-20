@@ -305,6 +305,17 @@ namespace TexasAccountsPortal.Api.Controllers
                     UpdatedAt = DateTime.UtcNow
                 };
                 _dbContext.Add(header);
+                await _dbContext.SaveChangesAsync(default);
+
+                if (string.Equals(header.Category, "Liability", StringComparison.OrdinalIgnoreCase) && headerPayload.PayableSetup != null)
+                {
+                    TexasAccountsPortal.Infrastructure.Services.LiabilityPayableGuardHelper.AttachInitialSchedule(
+                        _dbContext,
+                        header.Id,
+                        headerPayload.PayableSetup,
+                        pending.SubmittedByUserId,
+                        "Initial due configured on header approval");
+                }
             }
             else
             {
