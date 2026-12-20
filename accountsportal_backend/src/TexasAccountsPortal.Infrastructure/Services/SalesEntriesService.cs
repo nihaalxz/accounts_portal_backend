@@ -134,7 +134,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, null, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, DateTime? startDate, DateTime? endDate, CancellationToken ct = default)
         {
             var filterType = (type ?? "").Trim();
             if (string.Equals(filterType, "all", StringComparison.OrdinalIgnoreCase))
@@ -144,7 +149,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             try
             {
-                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, sortBy, sortOrder, balanceFilter, ct);
+                var salesPortalHeads = await _salesPortalClient.GetHeadsAsync(page, pageSize, search, filterType, salesmanId, sortBy, sortOrder, balanceFilter, startDate, endDate, ct);
                 if (salesPortalHeads != null)
                 {
                     return salesPortalHeads;
@@ -158,12 +163,17 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return PagedResponse<HeadSummaryResponse>.Create(new List<HeadSummaryResponse>(), 0, page, pageSize);
         }
 
-        public async Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, CancellationToken ct = default)
+        public Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, CancellationToken ct = default)
+        {
+            return GetHeadsSummaryAsync(salesmanId, null, null, ct);
+        }
+
+        public async Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, DateTime? startDate, DateTime? endDate, CancellationToken ct = default)
         {
             try
             {
-                var stats = await _salesPortalClient.GetHeadsSummaryAsync(salesmanId, ct);
-                if (stats != null && (stats.TotalCount > 0 || stats.TotalWallet != 0 || stats.TotalFinalizedProfit != 0))
+                var stats = await _salesPortalClient.GetHeadsSummaryAsync(salesmanId, startDate, endDate, ct);
+                if (stats != null && (stats.TotalCount > 0 || stats.TotalWallet != 0 || stats.TotalFinalizedProfit != 0 || startDate.HasValue || endDate.HasValue))
                 {
                     return stats;
                 }
@@ -174,7 +184,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             try
             {
-                var allHeads = await _salesPortalClient.GetHeadsAsync(1, 5000, null, null, salesmanId, ct);
+                var allHeads = await _salesPortalClient.GetHeadsAsync(1, 5000, null, null, salesmanId, null, null, null, startDate, endDate, ct);
                 if (allHeads?.Items != null && allHeads.Items.Count > 0)
                 {
                     var items = allHeads.Items;

@@ -55,6 +55,8 @@ public class ClientHeadsReportDocumentBuilder : IDocumentBuilder
         string? sortBy = q.TryGetValue("sortBy", out var sbVal) && !string.IsNullOrWhiteSpace(sbVal) ? sbVal.Trim() : "createdAt";
         string? sortOrder = q.TryGetValue("sortOrder", out var soVal) && !string.IsNullOrWhiteSpace(soVal) ? soVal.Trim() : "desc";
         string balanceFilter = q.TryGetValue("balanceFilter", out var bfVal) && !string.IsNullOrWhiteSpace(bfVal) ? bfVal.Trim().ToLowerInvariant() : "all";
+        DateTime? startDate = q.TryGetValue("startDate", out var sdVal) && DateTime.TryParse(sdVal, out var parsedStart) ? parsedStart.Date : null;
+        DateTime? endDate = q.TryGetValue("endDate", out var edVal) && DateTime.TryParse(edVal, out var parsedEnd) ? parsedEnd.Date : null;
 
         // Fetch all matching pages from Sales Portal
         const int batchSize = 1000;
@@ -73,6 +75,8 @@ public class ClientHeadsReportDocumentBuilder : IDocumentBuilder
                 sortBy,
                 sortOrder,
                 balanceFilter,
+                startDate,
+                endDate,
                 ct);
 
             var batch = pageResult?.Items ?? new List<HeadSummaryResponse>();
@@ -110,11 +114,15 @@ public class ClientHeadsReportDocumentBuilder : IDocumentBuilder
             _ => "All Registered Customer & Agency Partner Balances"
         };
 
+        string dateSuffix = (startDate.HasValue || endDate.HasValue)
+            ? $" ({(startDate.HasValue ? startDate.Value.ToString("dd MMM yyyy") : "Start")} - {(endDate.HasValue ? endDate.Value.ToString("dd MMM yyyy") : "End")})"
+            : string.Empty;
+
         var model = new DocumentDataModel
         {
             Category = "Report",
             Title = "HEADS REPORT",
-            Subtitle = balanceSubtitle,
+            Subtitle = balanceSubtitle + dateSuffix,
             PreparedBy = "Texas Accounts Portal",
             Date = BahrainTime.Now,
             Options = _options

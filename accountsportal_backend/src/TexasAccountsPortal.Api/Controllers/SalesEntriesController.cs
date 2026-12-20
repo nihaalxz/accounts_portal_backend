@@ -343,9 +343,11 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] string? sortBy = null,
             [FromQuery] string? sortOrder = null,
             [FromQuery] string? balanceFilter = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, ct);
+            var result = await _salesEntriesService.GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, startDate, endDate, ct);
             return Ok(result);
         }
 
@@ -353,9 +355,11 @@ namespace TexasAccountsPortal.Api.Controllers
         [Authorize(Policy = "RequireAccountant")]
         public async Task<ActionResult<HeadSummaryStatsResponse>> GetHeadsSummary(
             [FromQuery] long? salesmanId = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetHeadsSummaryAsync(salesmanId, ct);
+            var result = await _salesEntriesService.GetHeadsSummaryAsync(salesmanId, startDate, endDate, ct);
             return Ok(result);
         }
 

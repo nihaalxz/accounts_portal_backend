@@ -26,10 +26,14 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, CancellationToken ct = default)
             => GetHeadsAsync(page, pageSize, search, type, salesmanId, ct);
         Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+            => GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, null, null, ct);
+        Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, System.DateTime? startDate, System.DateTime? endDate, CancellationToken ct = default)
             => GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, ct);
         Task<HeadDetailResponse?> GetHeadByIdAsync(long id, string? type = null, CancellationToken ct = default);
         Task<HeadDetailResponse?> UpdateHeadAsync(long id, UpdateHeadRequest request, long currentUserId, CancellationToken ct = default);
         Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, CancellationToken ct = default);
+        Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, System.DateTime? startDate, System.DateTime? endDate, CancellationToken ct = default)
+            => GetHeadsSummaryAsync(salesmanId, ct);
         Task<bool> DeleteHeadAsync(long id, CancellationToken ct = default);
         Task<PagedResponse<HeadLedgerEntryResponse>> GetHeadLedgerAsync(long headId, string? type = null, int page = 1, int pageSize = 20, CancellationToken ct = default);
         Task<PagedResponse<LeadSummaryResponse>> GetLeadsAsync(int page, int pageSize, string? status, string? search, CancellationToken ct);

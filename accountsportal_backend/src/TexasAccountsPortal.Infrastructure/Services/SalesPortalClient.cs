@@ -370,7 +370,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, null, ct);
         }
 
-        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+        public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, CancellationToken ct = default)
+        {
+            return GetHeadsAsync(page, pageSize, search, type, salesmanId, sortBy, sortOrder, balanceFilter, null, null, ct);
+        }
+
+        public async Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, string? sortBy, string? sortOrder, string? balanceFilter, DateTime? startDate, DateTime? endDate, CancellationToken ct = default)
         {
             var path = (salesmanId.HasValue && salesmanId.Value > 0)
                 ? $"api/internal/operations/salesmen/{salesmanId.Value}/heads"
@@ -395,6 +400,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (!string.IsNullOrWhiteSpace(balanceFilter) && !string.Equals(balanceFilter, "all", StringComparison.OrdinalIgnoreCase))
             {
                 url += $"&balanceFilter={System.Uri.EscapeDataString(balanceFilter)}";
+            }
+            if (startDate.HasValue)
+            {
+                url += $"&startDate={startDate.Value:yyyy-MM-dd}";
+            }
+            if (endDate.HasValue)
+            {
+                url += $"&endDate={endDate.Value:yyyy-MM-dd}";
             }
             return await GetAsync<PagedResponse<HeadSummaryResponse>>(url, ct);
         }
@@ -456,13 +469,29 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return jsonBody.Length > 300 ? jsonBody[..300] : jsonBody;
         }
 
-        public async Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId = null, CancellationToken ct = default)
+        public Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId = null, CancellationToken ct = default)
         {
-            var url = "api/internal/operations/heads/summary";
+            return GetHeadsSummaryAsync(salesmanId, null, null, ct);
+        }
+
+        public async Task<HeadSummaryStatsResponse?> GetHeadsSummaryAsync(long? salesmanId, DateTime? startDate, DateTime? endDate, CancellationToken ct = default)
+        {
+            var queryParts = new List<string>();
             if (salesmanId.HasValue && salesmanId.Value > 0)
             {
-                url += $"?salesmanId={salesmanId.Value}";
+                queryParts.Add($"salesmanId={salesmanId.Value}");
             }
+            if (startDate.HasValue)
+            {
+                queryParts.Add($"startDate={startDate.Value:yyyy-MM-dd}");
+            }
+            if (endDate.HasValue)
+            {
+                queryParts.Add($"endDate={endDate.Value:yyyy-MM-dd}");
+            }
+            var url = queryParts.Count > 0
+                ? $"api/internal/operations/heads/summary?{string.Join("&", queryParts)}"
+                : "api/internal/operations/heads/summary";
             return await GetOptionalAsync<HeadSummaryStatsResponse>(url, ct);
         }
 
