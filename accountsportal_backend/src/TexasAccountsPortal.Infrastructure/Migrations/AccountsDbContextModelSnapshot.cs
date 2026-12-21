@@ -738,6 +738,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("Status", "CreatedAt");
+
                     b.ToTable("payments", (string)null);
                 });
 
@@ -888,6 +890,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.HasIndex("TransactionType");
 
                     b.HasIndex("ReferenceType", "ReferenceId");
+
+                    b.HasIndex("Status", "TransactionType", "CreatedAt");
 
                     b.ToTable("transactions", (string)null);
                 });
@@ -1074,6 +1078,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("journals", (string)null);
                 });
@@ -1491,6 +1497,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
 
                     b.HasIndex("EntityType", "Status");
 
+                    b.HasIndex("Status", "SubmittedAt");
+
                     b.ToTable("pending_approvals", (string)null);
                 });
 
@@ -1593,6 +1601,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
 
                     b.HasIndex("DocumentNumber")
                         .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("purchase_returns", (string)null);
                 });
@@ -1717,6 +1727,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                     b.HasIndex("BankAccountId");
 
                     b.HasIndex("CashAccountId");
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.HasIndex("SalaryProfileId", "PayrollMonth", "PayrollYear");
 
@@ -1871,6 +1883,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
 
                     b.HasIndex("DocumentNumber")
                         .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("sales_returns", (string)null);
                 });
@@ -2213,6 +2227,8 @@ namespace TexasAccountsPortal.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_supplier_payments_row_key")
                         .HasFilter("[SalesFeeRowKey] IS NOT NULL");
+
+                    b.HasIndex("Status", "ExternalReference", "CreatedAt");
 
                     b.ToTable("supplier_payments", (string)null);
                 });

@@ -30,5 +30,13 @@ namespace TexasAccountsPortal.Application.Interfaces
 
         Task<List<JournalEntryResponse>> GetListAsync(
             CancellationToken cancellationToken);
+
+        Task<List<JournalEntryResponse>> GetListAsync(
+            string? status,
+            System.DateTime? startDate,
+            System.DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken);
     }
 }

@@ -56,9 +56,15 @@ namespace TexasAccountsPortal.Api.Controllers
         public async Task<ActionResult<IEnumerable<SupplierPaymentResponse>>> GetSupplierPayments(
             [FromQuery] string? status = null,
             [FromQuery] long? supplierId = null,
+            [FromQuery] bool treasuryOnly = false,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
             CancellationToken ct = default)
         {
-            var response = await _settlementService.GetSupplierPaymentsAsync(status, supplierId, ct);
+            var response = await _settlementService.GetSupplierPaymentsAsync(
+                status, supplierId, treasuryOnly, startDate, endDate, page, pageSize, ct);
             return Ok(response);
         }
 

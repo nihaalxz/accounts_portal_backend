@@ -35,6 +35,14 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<List<ExpenseResponse>> GetExpensesAsync(
             CancellationToken cancellationToken);
 
+        Task<List<ExpenseResponse>> GetExpensesAsync(
+            string? status,
+            System.DateTime? startDate,
+            System.DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken);
+
         Task<ExpenseResponse> CancelExpenseAsync(
             long id,
             CancellationToken cancellationToken);

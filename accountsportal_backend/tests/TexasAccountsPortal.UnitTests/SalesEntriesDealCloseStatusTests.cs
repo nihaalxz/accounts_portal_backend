@@ -48,9 +48,16 @@ namespace TexasAccountsPortal.UnitTests
         {
             public VisaApplicationDetailResponse? RemoteVisa { get; set; }
             public List<(string ServiceType, long Id, string Status, string? TargetProcessingStatus)> Calls { get; } = new();
+            public List<(long Id, long ProcessedBy)> OperatorCompleteCalls { get; } = new();
 
             Task<VisaApplicationDetailResponse?> ISalesPortalClient.GetVisaApplicationByIdAsync(long id, CancellationToken ct)
                 => Task.FromResult(RemoteVisa != null && RemoteVisa.Id == id ? RemoteVisa : null);
+
+            Task<OperatorCompleteVisaWorkResult> ISalesPortalClient.CompleteOperatorVisaWorkAsync(long id, long processedBy, CancellationToken cancellationToken)
+            {
+                OperatorCompleteCalls.Add((id, processedBy));
+                return Task.FromResult(new OperatorCompleteVisaWorkResult(true, id, $"TXSVISA-{id}", "Operator Work Complete", 5m, "Completed"));
+            }
 
             Task ISalesPortalClient.UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, CancellationToken cancellationToken)
             {
@@ -86,7 +93,7 @@ namespace TexasAccountsPortal.UnitTests
             return (service, dbFactory, spClient);
         }
 
-        private static VisaApplicationDetailResponse MakeVisaDetail(long id, long countryId, string countryName, bool isDealClosed = false)
+        private static VisaApplicationDetailResponse MakeVisaDetail(long id, long countryId, string countryName, bool isDealClosed = false, string processingStatus = "Pending")
             => new(
                 Id: id,
                 UserId: 10,
@@ -98,7 +105,7 @@ namespace TexasAccountsPortal.UnitTests
                 AgentId: null,
                 HeadId: 1,
                 HeadName: "Customer",
-                ProcessingStatus: "Pending",
+                ProcessingStatus: processingStatus,
                 PaymentStatus: "success",
                 VisaDocument: null,
                 ApprovalNote: null,
@@ -196,6 +203,59 @@ namespace TexasAccountsPortal.UnitTests
             var call = Assert.Single(spClient.Calls);
             Assert.Equal("unlocked", call.Status);
             Assert.Null(call.TargetProcessingStatus);
+        }
+
+        [Fact]
+        public async Task CompleteOperatorVisaWorkAsync_RequiresApprovedSupplierPayment()
+        {
+            var (service, dbFactory, spClient) = CreateSut();
+            spClient.RemoteVisa = MakeVisaDetail(42, countryId: 1, countryName: "BAHRAIN", processingStatus: "under review");
+
+            using (var db = dbFactory.CreateDbContext())
+            {
+                db.SupplierPayments.Add(SupplierPayment.Create(
+                    supplierId: 2,
+                    amount: 5m,
+                    paymentMethod: PaymentMethod.Wallet,
+                    requestedByUserId: 8,
+                    externalReference: "42",
+                    serviceType: "Visa",
+                    initialStatus: FinancialTransactionStatus.Pending));
+                await db.SaveChangesAsync();
+            }
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteOperatorVisaWorkAsync(42, currentUserId: 9, CancellationToken.None));
+
+            Assert.Contains("first supplier payment", ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(spClient.OperatorCompleteCalls);
+        }
+
+        [Fact]
+        public async Task CompleteOperatorVisaWorkAsync_WithApprovedSupplierPayment_ForwardsToSalesPortal()
+        {
+            var (service, dbFactory, spClient) = CreateSut();
+            spClient.RemoteVisa = MakeVisaDetail(42, countryId: 1, countryName: "BAHRAIN", processingStatus: "under review");
+
+            using (var db = dbFactory.CreateDbContext())
+            {
+                db.SupplierPayments.Add(SupplierPayment.Create(
+                    supplierId: 2,
+                    amount: 5m,
+                    paymentMethod: PaymentMethod.Wallet,
+                    requestedByUserId: 8,
+                    externalReference: "42",
+                    serviceType: "Visa",
+                    initialStatus: FinancialTransactionStatus.Approved));
+                await db.SaveChangesAsync();
+            }
+
+            var res = await service.CompleteOperatorVisaWorkAsync(42, currentUserId: 9, CancellationToken.None);
+
+            Assert.True(res.Success);
+            Assert.Equal("Operator Work Complete", res.ProcessingStatus);
+            var forwarded = Assert.Single(spClient.OperatorCompleteCalls);
+            Assert.Equal((42L, 9L), forwarded);
         }
     }
 }

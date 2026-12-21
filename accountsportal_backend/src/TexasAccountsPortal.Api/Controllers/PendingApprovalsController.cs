@@ -13,8 +13,10 @@ using TexasAccountsPortal.Contracts.PendingApprovals;
 using TexasAccountsPortal.Contracts.Suppliers;
 using TexasAccountsPortal.Contracts.Banks;
 using TexasAccountsPortal.Contracts.Accounts;
+using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
+using TexasAccountsPortal.Domain.Services;
 
 namespace TexasAccountsPortal.Api.Controllers
 {
@@ -41,10 +43,11 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] string? entityType = null,
             [FromQuery] string? status = "pending",
             [FromQuery] DateTime? startDate = null,
-            [FromQuery] DateTime? endDate = null)
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null)
         {
             var userId = GetCurrentUserId();
-            var userEmail = GetCurrentUserEmail();
 
             // Determine if master accountant by checking role claim
             var roleClaim = User.FindFirst("UserType")?.Value
@@ -63,17 +66,34 @@ namespace TexasAccountsPortal.Api.Controllers
                 query = query.Where(p => p.EntityType == entityType.ToLower());
 
             // Status filter (default: pending; pass "all" or specific status)
-            if (!string.IsNullOrWhiteSpace(status) && !status.Equals("all", StringComparison.OrdinalIgnoreCase))
-                query = query.Where(p => p.Status == status.ToLower());
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all")
+                query = query.Where(p => p.Status == normalizedStatus);
 
-            if (startDate.HasValue)
-                query = query.Where(p => p.SubmittedAt >= startDate.Value);
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "approved" || normalizedStatus == "rejected"
+                    ? query.Where(p => (p.ReviewedAt ?? p.SubmittedAt) >= startUtc.Value)
+                    : query.Where(p => p.SubmittedAt >= startUtc.Value);
+            }
 
-            if (endDate.HasValue)
-                query = query.Where(p => p.SubmittedAt <= endDate.Value.AddDays(1).AddTicks(-1));
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "approved" || normalizedStatus == "rejected"
+                    ? query.Where(p => (p.ReviewedAt ?? p.SubmittedAt) <= endUtc.Value)
+                    : query.Where(p => p.SubmittedAt <= endUtc.Value);
+            }
 
-            var items = await query
-                .OrderByDescending(p => p.SubmittedAt)
+            IQueryable<PendingApproval> ordered = query.OrderByDescending(p => p.SubmittedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var items = await ordered
                 .Select(p => new PendingApprovalResponse(
                     p.Id,
                     p.EntityType,
@@ -87,6 +107,83 @@ namespace TexasAccountsPortal.Api.Controllers
                 .ToListAsync();
 
             return Ok(items);
+        }
+
+        [HttpGet("summary")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<PendingApprovalsSummaryResponse>> GetSummary(CancellationToken ct = default)
+        {
+            var userId = GetCurrentUserId();
+            var roleClaim = User.FindFirst("UserType")?.Value
+                         ?? User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value
+                         ?? string.Empty;
+            var isMaster = roleClaim.Replace(" ", "_").Equals("master_accountant", StringComparison.OrdinalIgnoreCase);
+
+            var approvalsQuery = _dbContext.PendingApprovals
+                .AsNoTracking()
+                .Where(p => p.Status == "pending");
+            if (!isMaster)
+            {
+                approvalsQuery = approvalsQuery.Where(p => p.SubmittedByUserId == userId);
+            }
+
+            var approvals = await approvalsQuery.CountAsync(ct);
+
+            var expenses = await _dbContext.Expenses
+                .AsNoTracking()
+                .Where(e => e.Status == ExpenseStatus.PendingApproval
+                    && (e.CorrelationId == null || !e.CorrelationId.StartsWith("SalaryPayout_"))
+                    && !_dbContext.ExpenseHeaders.Any(h =>
+                        h.Id == e.ExpenseCategoryId
+                        && (h.Category == "Contra" || h.Name == "Internal Contra Transfer" || h.Name == "Staff Salary")))
+                .CountAsync(ct);
+
+            var excludedRefs = TransactionReferenceTypeParser.ExcludedTreasuryReferenceTypes;
+            var transactions = await _dbContext.Transactions
+                .AsNoTracking()
+                .Where(t => t.Status == FinancialTransactionStatus.Pending
+                    && (t.TransactionType == FinancialTransactionType.Contra
+                        || (t.TransactionType == FinancialTransactionType.Outgoing
+                            && (!t.ReferenceType.HasValue || !excludedRefs.Contains(t.ReferenceType.Value)))))
+                .CountAsync(ct);
+
+            var journals = await _dbContext.Journals
+                .AsNoTracking()
+                .CountAsync(j => j.Status == FinancialTransactionStatus.Pending, ct);
+
+            var purchaseReturns = await _dbContext.PurchaseReturns
+                .AsNoTracking()
+                .CountAsync(p => p.Status == FinancialTransactionStatus.Pending, ct);
+
+            var salesReturns = await _dbContext.SalesReturns
+                .AsNoTracking()
+                .CountAsync(s => s.Status == FinancialTransactionStatus.Pending, ct);
+
+            var supplierSettlements = await _dbContext.SupplierPayments
+                .AsNoTracking()
+                .Where(p => p.Status == FinancialTransactionStatus.Pending
+                    && (p.ExternalReference == null || p.ExternalReference == "")
+                    && p.ServiceType != null
+                    && (p.ServiceType.ToLower().Contains("credit")
+                        || p.ServiceType.ToLower().Contains("wallet")
+                        || p.ServiceType.ToLower().Contains("deposit")))
+                .CountAsync(ct);
+
+            var salaryPayouts = await _dbContext.SalaryPayments
+                .AsNoTracking()
+                .CountAsync(p => p.Status == "PendingAccount" || p.Status == "Pending", ct);
+
+            var total = approvals + expenses + transactions + journals + purchaseReturns + salesReturns + supplierSettlements + salaryPayouts;
+            return Ok(new PendingApprovalsSummaryResponse(
+                approvals,
+                expenses,
+                transactions,
+                journals,
+                purchaseReturns,
+                salesReturns,
+                supplierSettlements,
+                salaryPayouts,
+                total));
         }
 
         [HttpGet("{id:long}")]

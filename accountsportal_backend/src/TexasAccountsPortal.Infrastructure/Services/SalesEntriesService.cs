@@ -2107,6 +2107,49 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ct);
         }
 
+        public async Task<OperatorCompleteVisaWorkResult> CompleteOperatorVisaWorkAsync(
+            long id,
+            long currentUserId,
+            CancellationToken ct = default)
+        {
+            var visa = await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct);
+            if (visa == null)
+            {
+                throw new InvalidOperationException($"Visa application #{id} was not found.");
+            }
+            if (visa.OperationClosed)
+            {
+                throw new InvalidOperationException("Cannot complete operator work on an operationally closed visa.");
+            }
+
+            var normStatus = (visa.ProcessingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace("_", " ");
+            if (normStatus == "operator work complete")
+            {
+                throw new InvalidOperationException("Operator work is already marked complete for this visa application.");
+            }
+            if (normStatus is not ("under review" or "processing"))
+            {
+                throw new InvalidOperationException($"Operator work can only be completed while status is under review or processing (current: {visa.ProcessingStatus}).");
+            }
+
+            if (_dbContextFactory != null)
+            {
+                await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
+                var extRef = id.ToString();
+                var hasApprovedSupplierPayment = await db.SupplierPayments
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Status == FinancialTransactionStatus.Approved &&
+                                   p.ExternalReference == extRef &&
+                                   (p.ServiceType == "Visa" || p.ServiceType == "visa" || p.ServiceType == "visa_application"), ct);
+                if (!hasApprovedSupplierPayment)
+                {
+                    throw new InvalidOperationException("Approve the first supplier payment before marking Operator Work Complete.");
+                }
+            }
+
+            return await _salesPortalClient.CompleteOperatorVisaWorkAsync(id, currentUserId, ct);
+        }
+
         private async Task<bool> GetBookingIsDealClosedAsync(string serviceType, long id, CancellationToken ct)
         {
             try

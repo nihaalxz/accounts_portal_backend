@@ -55,6 +55,7 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] DateTime? endDate,
             [FromQuery] DateTime? from,
             [FromQuery] DateTime? to,
+            [FromQuery] bool treasuryOnly = false,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 20,
             CancellationToken ct = default)
@@ -145,6 +146,15 @@ namespace TexasAccountsPortal.Api.Controllers
             if (!string.IsNullOrEmpty(referenceId))
             {
                 query = query.Where(t => t.ReferenceId == referenceId);
+            }
+
+            if (treasuryOnly)
+            {
+                var excludedRefs = TransactionReferenceTypeParser.ExcludedTreasuryReferenceTypes;
+                query = query.Where(t =>
+                    t.TransactionType == FinancialTransactionType.Contra
+                    || (t.TransactionType == FinancialTransactionType.Outgoing
+                        && (!t.ReferenceType.HasValue || !excludedRefs.Contains(t.ReferenceType.Value))));
             }
 
             // Search filter across ID, DocumentNumber, Description, ReferenceId, SupplierName, Party/Bank/Account/User names

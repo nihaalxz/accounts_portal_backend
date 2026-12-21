@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.JournalEntries;
+using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Domain.Services;
@@ -398,18 +399,91 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return await MapJournalToResponseAsync(journal, cancellationToken);
         }
 
-        public async Task<List<JournalEntryResponse>> GetListAsync(CancellationToken cancellationToken)
-        {
-            var journals = await _db.Journals
-                .AsNoTracking()
-                .OrderByDescending(j => j.CreatedAt)
-                .ToListAsync(cancellationToken);
+        public Task<List<JournalEntryResponse>> GetListAsync(CancellationToken cancellationToken)
+            => GetListAsync(null, null, null, null, null, cancellationToken);
 
-            var agents = await _db.Agents.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.GetFullName(), cancellationToken);
-            var suppliers = await _db.Suppliers.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name, cancellationToken);
-            var banks = await _db.Banks.AsNoTracking().ToDictionaryAsync(b => b.Id, b => $"{b.BankName} ({b.AccountNumber})", cancellationToken);
-            var cashAccounts = await _db.Accounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Name, cancellationToken);
-            var users = await _db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken);
+        public async Task<List<JournalEntryResponse>> GetListAsync(
+            string? status,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken)
+        {
+            var query = _db.Journals.AsNoTracking();
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all")
+            {
+                if (Enum.TryParse<FinancialTransactionStatus>(normalizedStatus, true, out var parsedStatus))
+                {
+                    query = query.Where(j => j.Status == parsedStatus);
+                }
+            }
+
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(j => (j.ApprovedAt ?? j.UpdatedAt) >= startUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(j => (j.ApprovedAt ?? j.CreatedAt) >= startUtc.Value)
+                        : query.Where(j => j.CreatedAt >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(j => (j.ApprovedAt ?? j.UpdatedAt) <= endUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(j => (j.ApprovedAt ?? j.CreatedAt) <= endUtc.Value)
+                        : query.Where(j => j.CreatedAt <= endUtc.Value);
+            }
+
+            IQueryable<Journal> ordered = query.OrderByDescending(j => j.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var journals = await ordered.ToListAsync(cancellationToken);
+            if (!journals.Any())
+            {
+                return new List<JournalEntryResponse>();
+            }
+
+            var agentIds = journals.Where(j => string.Equals(j.DebitPartyType, "agent", StringComparison.OrdinalIgnoreCase)).Select(j => j.DebitPartyId)
+                .Concat(journals.Where(j => string.Equals(j.CreditPartyType, "agent", StringComparison.OrdinalIgnoreCase)).Select(j => j.CreditPartyId))
+                .Distinct().ToList();
+            var supplierIds = journals.Where(j => string.Equals(j.DebitPartyType, "supplier", StringComparison.OrdinalIgnoreCase)).Select(j => j.DebitPartyId)
+                .Concat(journals.Where(j => string.Equals(j.CreditPartyType, "supplier", StringComparison.OrdinalIgnoreCase)).Select(j => j.CreditPartyId))
+                .Distinct().ToList();
+            var bankIds = journals.Where(j => string.Equals(j.DebitPartyType, "bank", StringComparison.OrdinalIgnoreCase)).Select(j => j.DebitPartyId)
+                .Concat(journals.Where(j => string.Equals(j.CreditPartyType, "bank", StringComparison.OrdinalIgnoreCase)).Select(j => j.CreditPartyId))
+                .Distinct().ToList();
+            var cashIds = journals.Where(j => string.Equals(j.DebitPartyType, "cash", StringComparison.OrdinalIgnoreCase)).Select(j => j.DebitPartyId)
+                .Concat(journals.Where(j => string.Equals(j.CreditPartyType, "cash", StringComparison.OrdinalIgnoreCase)).Select(j => j.CreditPartyId))
+                .Distinct().ToList();
+            var userIds = journals.Where(j => j.CreatedBy.HasValue).Select(j => j.CreatedBy!.Value)
+                .Concat(journals.Where(j => j.ApprovedBy.HasValue).Select(j => j.ApprovedBy!.Value))
+                .Distinct().ToList();
+
+            var agents = agentIds.Any()
+                ? await _db.Agents.AsNoTracking().Where(a => agentIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.GetFullName(), cancellationToken)
+                : new Dictionary<long, string>();
+            var suppliers = supplierIds.Any()
+                ? await _db.Suppliers.AsNoTracking().Where(s => supplierIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, cancellationToken)
+                : new Dictionary<long, string>();
+            var banks = bankIds.Any()
+                ? await _db.Banks.AsNoTracking().Where(b => bankIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, b => $"{b.BankName} ({b.AccountNumber})", cancellationToken)
+                : new Dictionary<long, string>();
+            var cashAccounts = cashIds.Any()
+                ? await _db.Accounts.AsNoTracking().Where(a => cashIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Name, cancellationToken)
+                : new Dictionary<long, string>();
+            var users = userIds.Any()
+                ? await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken)
+                : new Dictionary<long, string>();
 
             var heads = new Dictionary<long, string>();
 
@@ -434,25 +508,28 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var missingHeadIds = referencedHeadIds.Where(id => !heads.ContainsKey(id)).ToList();
             if (missingHeadIds.Any())
             {
-                foreach (var hId in missingHeadIds)
+                using var batchHeadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                batchHeadCts.CancelAfter(TimeSpan.FromMilliseconds(2000));
+                var headTasks = missingHeadIds.Select(async hId =>
                 {
-                    using var perHeadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    perHeadCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
                     try
                     {
-                        var head = await _salesPortalClient.GetHeadByIdAsync(hId, perHeadCts.Token);
+                        var head = await _salesPortalClient.GetHeadByIdAsync(hId, batchHeadCts.Token);
                         if (head != null)
                         {
                             var fullName = $"{head.FirstName} {head.LastName}".Trim();
-                            var resolvedName = string.IsNullOrWhiteSpace(fullName) ? $"Head #{head.Id}" : fullName;
-                            HeadNamesCache[hId] = resolvedName;
-                            heads[hId] = resolvedName;
+                            return (hId, string.IsNullOrWhiteSpace(fullName) ? $"Head #{head.Id}" : fullName, true);
                         }
                     }
-                    catch
-                    {
-                        heads[hId] = $"Head #{hId}";
-                    }
+                    catch { }
+                    return (hId, $"Head #{hId}", false);
+                });
+
+                var resolvedHeads = await Task.WhenAll(headTasks);
+                foreach (var (hId, name, shouldCache) in resolvedHeads)
+                {
+                    if (shouldCache) HeadNamesCache[hId] = name;
+                    heads[hId] = name;
                 }
             }
 

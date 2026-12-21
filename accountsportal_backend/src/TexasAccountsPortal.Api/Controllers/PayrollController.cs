@@ -142,9 +142,14 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] int? month = null,
             [FromQuery] int? year = null,
             [FromQuery] string? portalType = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
             CancellationToken ct = default)
         {
-            var payments = await _payrollService.GetSalaryPaymentsAsync(status, month, year, portalType, ct);
+            var payments = await _payrollService.GetSalaryPaymentsAsync(
+                status, month, year, portalType, startDate, endDate, page, pageSize, ct);
             return Ok(payments);
         }
 

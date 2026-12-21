@@ -72,6 +72,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, CancellationToken cancellationToken = default);
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>(null);
+        Task<OperatorCompleteVisaWorkResult> CompleteOperatorVisaWorkAsync(long id, long processedBy, CancellationToken cancellationToken = default)
+            => Task.FromResult(new OperatorCompleteVisaWorkResult(false, id, null, string.Empty, 0m, "Not implemented"));
         Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
             long id,
             System.IO.Stream? rejectionDocStream,
@@ -115,7 +117,9 @@ namespace TexasAccountsPortal.Application.Interfaces
             string? search = null,
             int page = 1,
             int pageSize = 25,
-            CancellationToken ct = default);
+            CancellationToken ct = default)
+            => Task.FromResult(PagedResponse<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>.Create(
+                new System.Collections.Generic.List<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>(), 0, page, pageSize));
     }
 
     public class SalesUserResponse
@@ -163,6 +167,15 @@ namespace TexasAccountsPortal.Application.Interfaces
             ProfitTarget = profitTarget;
         }
     }
+
+    public record OperatorCompleteVisaWorkResult(
+        bool Success,
+        long VisaId,
+        string? DocumentNumber,
+        string ProcessingStatus,
+        decimal ApprovedInitialFee,
+        string? Message = null
+    );
 
     public record FinalizeVisaRejectionResult(
         bool Success,

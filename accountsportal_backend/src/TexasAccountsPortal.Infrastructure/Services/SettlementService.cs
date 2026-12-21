@@ -9,6 +9,7 @@ using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.PurchaseReturns;
 using TexasAccountsPortal.Contracts.SalesReturns;
 using TexasAccountsPortal.Contracts.SupplierPayments;
+using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Domain.Services;
@@ -40,9 +41,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
             _recoveryStore = recoveryStore ?? throw new ArgumentNullException(nameof(recoveryStore));
         }
 
+        public Task<IEnumerable<SupplierPaymentResponse>> GetSupplierPaymentsAsync(
+            string? status,
+            long? supplierId,
+            CancellationToken cancellationToken)
+            => GetSupplierPaymentsAsync(status, supplierId, false, null, null, null, null, cancellationToken);
+
         public async Task<IEnumerable<SupplierPaymentResponse>> GetSupplierPaymentsAsync(
             string? status,
             long? supplierId,
+            bool treasuryOnly,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
             CancellationToken cancellationToken)
         {
             var query = _dbContext.SupplierPayments.AsNoTracking();
@@ -50,10 +62,55 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (supplierId.HasValue)
                 query = query.Where(p => p.SupplierId == supplierId.Value);
 
-            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<FinancialTransactionStatus>(status, true, out var parsedStatus))
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all"
+                && Enum.TryParse<FinancialTransactionStatus>(normalizedStatus, true, out var parsedStatus))
+            {
                 query = query.Where(p => p.Status == parsedStatus);
+            }
 
-            var items = await query.OrderByDescending(p => p.CreatedAt).ToListAsync(cancellationToken);
+            if (treasuryOnly)
+            {
+                query = query.Where(p =>
+                    (p.ExternalReference == null || p.ExternalReference == "")
+                    && p.ServiceType != null
+                    && (p.ServiceType.ToLower().Contains("credit")
+                        || p.ServiceType.ToLower().Contains("wallet")
+                        || p.ServiceType.ToLower().Contains("deposit")));
+            }
+
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) >= startUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value)
+                        : query.Where(p => p.RequestedAt >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) <= endUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value)
+                        : query.Where(p => p.RequestedAt <= endUtc.Value);
+            }
+
+            IQueryable<SupplierPayment> ordered = query.OrderByDescending(p => p.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var items = await ordered.ToListAsync(cancellationToken);
+            if (items.Count == 0)
+            {
+                return Array.Empty<SupplierPaymentResponse>();
+            }
 
             var userIds = items.Select(i => i.RequestedByUserId).Distinct().ToList();
             var users = await _dbContext.Users
@@ -65,9 +122,19 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null));
         }
 
+        public Task<IEnumerable<PurchaseReturnResponse>> GetPurchaseReturnsAsync(
+            string? status,
+            long? supplierId,
+            CancellationToken cancellationToken)
+            => GetPurchaseReturnsAsync(status, supplierId, null, null, null, null, cancellationToken);
+
         public async Task<IEnumerable<PurchaseReturnResponse>> GetPurchaseReturnsAsync(
             string? status,
             long? supplierId,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
             CancellationToken cancellationToken)
         {
             var query = _dbContext.PurchaseReturns.AsNoTracking();
@@ -75,10 +142,45 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (supplierId.HasValue)
                 query = query.Where(p => p.SupplierId == supplierId.Value);
 
-            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<FinancialTransactionStatus>(status, true, out var parsedStatus))
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all"
+                && Enum.TryParse<FinancialTransactionStatus>(normalizedStatus, true, out var parsedStatus))
+            {
                 query = query.Where(p => p.Status == parsedStatus);
+            }
 
-            var items = await query.OrderByDescending(p => p.CreatedAt).ToListAsync(cancellationToken);
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) >= startUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value)
+                        : query.Where(p => p.RequestedAt >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) <= endUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value)
+                        : query.Where(p => p.RequestedAt <= endUtc.Value);
+            }
+
+            IQueryable<PurchaseReturn> ordered = query.OrderByDescending(p => p.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var items = await ordered.ToListAsync(cancellationToken);
+            if (items.Count == 0)
+            {
+                return Array.Empty<PurchaseReturnResponse>();
+            }
 
             var userIds = items.Select(i => i.RequestedByUserId).Distinct().ToList();
             var users = await _dbContext.Users
@@ -90,16 +192,60 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null));
         }
 
+        public Task<IEnumerable<SalesReturnResponse>> GetSalesReturnsAsync(
+            string? status,
+            CancellationToken cancellationToken)
+            => GetSalesReturnsAsync(status, null, null, null, null, cancellationToken);
+
         public async Task<IEnumerable<SalesReturnResponse>> GetSalesReturnsAsync(
             string? status,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
             CancellationToken cancellationToken)
         {
             var query = _dbContext.SalesReturns.AsNoTracking();
 
-            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<FinancialTransactionStatus>(status, true, out var parsedStatus))
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all"
+                && Enum.TryParse<FinancialTransactionStatus>(normalizedStatus, true, out var parsedStatus))
+            {
                 query = query.Where(p => p.Status == parsedStatus);
+            }
 
-            var items = await query.OrderByDescending(p => p.CreatedAt).ToListAsync(cancellationToken);
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) >= startUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) >= startUtc.Value)
+                        : query.Where(p => p.RequestedAt >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(p => (p.RejectedAt ?? p.RequestedAt) <= endUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(p => (p.ApprovedAt ?? p.RequestedAt) <= endUtc.Value)
+                        : query.Where(p => p.RequestedAt <= endUtc.Value);
+            }
+
+            IQueryable<SalesReturn> ordered = query.OrderByDescending(p => p.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var items = await ordered.ToListAsync(cancellationToken);
+            if (items.Count == 0)
+            {
+                return Array.Empty<SalesReturnResponse>();
+            }
 
             var userIds = items.Select(i => i.RequestedByUserId).Distinct().ToList();
             var users = await _dbContext.Users

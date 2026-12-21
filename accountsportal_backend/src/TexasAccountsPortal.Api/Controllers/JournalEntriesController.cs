@@ -130,9 +130,14 @@ namespace TexasAccountsPortal.Api.Controllers
         [HttpGet]
         [Authorize(Policy = "RequireAccountant")]
         public async Task<ActionResult<IEnumerable<JournalEntryResponse>>> GetList(
-            CancellationToken cancellationToken)
+            [FromQuery] string? status = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
+            CancellationToken cancellationToken = default)
         {
-            var response = await _journalService.GetListAsync(cancellationToken);
+            var response = await _journalService.GetListAsync(status, startDate, endDate, page, pageSize, cancellationToken);
             return Ok(response);
         }
     }

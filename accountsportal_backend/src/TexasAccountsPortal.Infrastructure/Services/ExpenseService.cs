@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Expenses;
+using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Domain.Services;
@@ -163,81 +164,159 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return MapToResponse(expense);
         }
 
+        private static int _walletWithdrawalBackfillDone;
+
+        public Task<List<ExpenseResponse>> GetExpensesAsync(CancellationToken cancellationToken)
+            => GetExpensesAsync(null, null, null, null, null, cancellationToken);
+
         public async Task<List<ExpenseResponse>> GetExpensesAsync(
+            string? status,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
             CancellationToken cancellationToken)
         {
-            // Ensure any unlinked wallet withdrawal transactions are synced as Expenses
+            var isUnfiltered = string.IsNullOrWhiteSpace(status)
+                && !startDate.HasValue
+                && !endDate.HasValue
+                && !page.HasValue
+                && !pageSize.HasValue;
+
+            if (isUnfiltered && Interlocked.CompareExchange(ref _walletWithdrawalBackfillDone, 1, 0) == 0)
+            {
+                try
+                {
+                    await SyncUnlinkedWalletWithdrawalsAsync(cancellationToken);
+                }
+                catch
+                {
+                    Interlocked.Exchange(ref _walletWithdrawalBackfillDone, 0);
+                    throw;
+                }
+            }
+
+            var query = _db.Expenses.AsNoTracking();
+            var normalizedStatus = status?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normalizedStatus) && normalizedStatus != "all")
+            {
+                if (normalizedStatus == "pending" || normalizedStatus == "pendingapproval")
+                {
+                    query = query.Where(e => e.Status == ExpenseStatus.PendingApproval);
+                }
+                else if (normalizedStatus == "approved")
+                {
+                    query = query.Where(e => e.Status == ExpenseStatus.Approved || e.Status == ExpenseStatus.Posted);
+                }
+                else if (Enum.TryParse<ExpenseStatus>(normalizedStatus, true, out var parsedStatus))
+                {
+                    query = query.Where(e => e.Status == parsedStatus);
+                }
+            }
+
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            if (startUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(e => (e.RejectedAt ?? e.CreatedAt) >= startUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(e => (e.ApprovedAt ?? e.CreatedAt) >= startUtc.Value)
+                        : query.Where(e => e.ExpenseDate >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = normalizedStatus == "rejected"
+                    ? query.Where(e => (e.RejectedAt ?? e.CreatedAt) <= endUtc.Value)
+                    : normalizedStatus == "approved"
+                        ? query.Where(e => (e.ApprovedAt ?? e.CreatedAt) <= endUtc.Value)
+                        : query.Where(e => e.ExpenseDate <= endUtc.Value);
+            }
+
+            IQueryable<Expense> ordered = query.OrderByDescending(e => e.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var expenses = await ordered.ToListAsync(cancellationToken);
+            return expenses.Select(MapToResponse).ToList();
+        }
+
+        private async Task SyncUnlinkedWalletWithdrawalsAsync(CancellationToken cancellationToken)
+        {
+            // Legacy catch-up for unlinked wallet withdrawal transactions as Expenses
             var unlinkedWithdrawals = await _db.Transactions
                 .AsNoTracking()
                 .Where(t => t.TransactionType == FinancialTransactionType.Outgoing &&
                             (t.RecipientType == RecipientType.Agent || t.RecipientType == RecipientType.Head))
                 .ToListAsync(cancellationToken);
 
-            if (unlinkedWithdrawals.Any())
+            if (!unlinkedWithdrawals.Any())
             {
-                var existingCorrelations = await _db.Expenses
-                    .AsNoTracking()
-                    .Where(e => e.CorrelationId.StartsWith("WalletWithdrawal_"))
-                    .Select(e => e.CorrelationId)
-                    .ToListAsync(cancellationToken);
-
-                var toAdd = unlinkedWithdrawals
-                    .Where(w => !existingCorrelations.Contains($"WalletWithdrawal_{w.Id}"))
-                    .ToList();
-
-                if (toAdd.Any())
-                {
-                    var headWithdrawalHeader = await _db.ExpenseHeaders
-                        .FirstOrDefaultAsync(h => h.Name == "Head Balance Withdrawal", cancellationToken);
-                    if (headWithdrawalHeader == null)
-                    {
-                        headWithdrawalHeader = new ExpenseHeader
-                        {
-                            Name = "Head Balance Withdrawal",
-                            Category = "Contra",
-                            Description = "Customer and Agent wallet balance payouts / withdrawals",
-                            CreatedAt = DateTime.UtcNow,
-                            UpdatedAt = DateTime.UtcNow
-                        };
-                        _db.Add(headWithdrawalHeader);
-                        await _db.SaveChangesAsync(cancellationToken);
-                    }
-                    else if (headWithdrawalHeader.Category != "Contra")
-                    {
-                        headWithdrawalHeader.Category = "Contra";
-                        headWithdrawalHeader.UpdatedAt = DateTime.UtcNow;
-                        await _db.SaveChangesAsync(cancellationToken);
-                    }
-
-                    foreach (var w in toAdd)
-                    {
-                        var exp = Expense.Create(
-                            expenseNumber: $"TXSEXP{w.Id:D6}",
-                            expenseCategoryId: headWithdrawalHeader.Id,
-                            amount: w.Amount,
-                            description: w.Description ?? $"Wallet withdrawal for {w.RecipientType} #{w.RecipientId}",
-                            paymentMethod: w.PaymentMethod,
-                            expenseDate: w.CreatedAt,
-                            correlationId: $"WalletWithdrawal_{w.Id}",
-                            createdBy: w.CreatedBy,
-                            currency: "BHD",
-                            sourceAccountId: w.SourceAccountId,
-                            sourceBankId: w.SourceBankId,
-                            notes: !string.IsNullOrWhiteSpace(w.ReferenceId) ? $"Ref No: {w.ReferenceId}" : null
-                        );
-                        exp.Approve(w.CreatedBy, w.Id);
-                        _db.Add(exp);
-                    }
-                    await _db.SaveChangesAsync(cancellationToken);
-                }
+                return;
             }
 
-            var expenses = await _db.Expenses
+            var existingCorrelations = await _db.Expenses
                 .AsNoTracking()
-                .OrderByDescending(e => e.CreatedAt)
+                .Where(e => e.CorrelationId.StartsWith("WalletWithdrawal_"))
+                .Select(e => e.CorrelationId)
                 .ToListAsync(cancellationToken);
 
-            return expenses.Select(MapToResponse).ToList();
+            var existingSet = new HashSet<string>(existingCorrelations, StringComparer.Ordinal);
+            var toAdd = unlinkedWithdrawals
+                .Where(w => !existingSet.Contains($"WalletWithdrawal_{w.Id}"))
+                .ToList();
+
+            if (!toAdd.Any())
+            {
+                return;
+            }
+
+            var headWithdrawalHeader = await _db.ExpenseHeaders
+                .FirstOrDefaultAsync(h => h.Name == "Head Balance Withdrawal", cancellationToken);
+            if (headWithdrawalHeader == null)
+            {
+                headWithdrawalHeader = new ExpenseHeader
+                {
+                    Name = "Head Balance Withdrawal",
+                    Category = "Contra",
+                    Description = "Customer and Agent wallet balance payouts / withdrawals",
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                };
+                _db.Add(headWithdrawalHeader);
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            else if (headWithdrawalHeader.Category != "Contra")
+            {
+                headWithdrawalHeader.Category = "Contra";
+                headWithdrawalHeader.UpdatedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+
+            foreach (var w in toAdd)
+            {
+                var exp = Expense.Create(
+                    expenseNumber: $"TXSEXP{w.Id:D6}",
+                    expenseCategoryId: headWithdrawalHeader.Id,
+                    amount: w.Amount,
+                    description: w.Description ?? $"Wallet withdrawal for {w.RecipientType} #{w.RecipientId}",
+                    paymentMethod: w.PaymentMethod,
+                    expenseDate: w.CreatedAt,
+                    correlationId: $"WalletWithdrawal_{w.Id}",
+                    createdBy: w.CreatedBy,
+                    currency: "BHD",
+                    sourceAccountId: w.SourceAccountId,
+                    sourceBankId: w.SourceBankId,
+                    notes: !string.IsNullOrWhiteSpace(w.ReferenceId) ? $"Ref No: {w.ReferenceId}" : null
+                );
+                exp.Approve(w.CreatedBy, w.Id);
+                _db.Add(exp);
+            }
+            await _db.SaveChangesAsync(cancellationToken);
         }
 
         public async Task<ExpenseResponse> CancelExpenseAsync(

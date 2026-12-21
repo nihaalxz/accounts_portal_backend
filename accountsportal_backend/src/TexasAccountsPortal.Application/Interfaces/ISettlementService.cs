@@ -32,6 +32,16 @@ namespace TexasAccountsPortal.Application.Interfaces
             long? supplierId,
             CancellationToken cancellationToken);
 
+        Task<IEnumerable<SupplierPaymentResponse>> GetSupplierPaymentsAsync(
+            string? status,
+            long? supplierId,
+            bool treasuryOnly,
+            System.DateTime? startDate,
+            System.DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken);
+
         Task<SupplierPaymentResponse?> GetSupplierPaymentByIdAsync(
             long id,
             CancellationToken cancellationToken);
@@ -41,12 +51,29 @@ namespace TexasAccountsPortal.Application.Interfaces
             long? supplierId,
             CancellationToken cancellationToken);
 
+        Task<IEnumerable<PurchaseReturnResponse>> GetPurchaseReturnsAsync(
+            string? status,
+            long? supplierId,
+            System.DateTime? startDate,
+            System.DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken);
+
         Task<PurchaseReturnResponse?> GetPurchaseReturnByIdAsync(
             long id,
             CancellationToken cancellationToken);
 
         Task<IEnumerable<SalesReturnResponse>> GetSalesReturnsAsync(
             string? status,
+            CancellationToken cancellationToken);
+
+        Task<IEnumerable<SalesReturnResponse>> GetSalesReturnsAsync(
+            string? status,
+            System.DateTime? startDate,
+            System.DateTime? endDate,
+            int? page,
+            int? pageSize,
             CancellationToken cancellationToken);
 
         Task<SalesReturnResponse?> GetSalesReturnByIdAsync(

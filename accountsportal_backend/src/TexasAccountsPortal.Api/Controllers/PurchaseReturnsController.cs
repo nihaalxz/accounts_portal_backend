@@ -34,9 +34,14 @@ namespace TexasAccountsPortal.Api.Controllers
         public async Task<ActionResult<IEnumerable<PurchaseReturnResponse>>> GetPurchaseReturns(
             [FromQuery] string? status = null,
             [FromQuery] long? supplierId = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
             CancellationToken ct = default)
         {
-            var response = await _settlementService.GetPurchaseReturnsAsync(status, supplierId, ct);
+            var response = await _settlementService.GetPurchaseReturnsAsync(
+                status, supplierId, startDate, endDate, page, pageSize, ct);
             return Ok(response);
         }
 

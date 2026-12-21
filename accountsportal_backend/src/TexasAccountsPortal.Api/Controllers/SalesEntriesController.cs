@@ -182,6 +182,25 @@ namespace TexasAccountsPortal.Api.Controllers
             }
         }
 
+        [HttpPost("visa/{idOrDoc}/operator-complete")]
+        [HttpPost("visas/{idOrDoc}/operator-complete")]
+        public async Task<IActionResult> CompleteOperatorVisaWork(string idOrDoc, CancellationToken ct)
+        {
+            try
+            {
+                var id = await ResolveBookingIdAsync("visa", idOrDoc, ct);
+                if (!id.HasValue) return NotFound(new { Message = "Visa application not found." });
+
+                var result = await _salesEntriesService.CompleteOperatorVisaWorkAsync(id.Value, GetCurrentUserId(), ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                return BadRequest(new { Message = msg });
+            }
+        }
+
         [HttpPost("visa/{idOrDoc}/finalize-rejection")]
         [HttpPost("visas/{idOrDoc}/finalize-rejection")]
         [Consumes("multipart/form-data")]

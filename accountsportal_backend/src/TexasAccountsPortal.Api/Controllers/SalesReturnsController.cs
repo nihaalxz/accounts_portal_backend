@@ -33,9 +33,14 @@ namespace TexasAccountsPortal.Api.Controllers
         [Authorize(Policy = "RequireAccountant")]
         public async Task<ActionResult<IEnumerable<SalesReturnResponse>>> GetSalesReturns(
             [FromQuery] string? status = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
             CancellationToken ct = default)
         {
-            var response = await _settlementService.GetSalesReturnsAsync(status, ct);
+            var response = await _settlementService.GetSalesReturnsAsync(
+                status, startDate, endDate, page, pageSize, ct);
             return Ok(response);
         }
 

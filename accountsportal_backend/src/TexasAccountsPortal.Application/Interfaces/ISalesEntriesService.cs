@@ -60,6 +60,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, long userId, bool isMasterAccountant, CancellationToken ct);
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, long currentUserId, CancellationToken ct = default)
             => Task.FromResult<string?>(null);
+        Task<OperatorCompleteVisaWorkResult> CompleteOperatorVisaWorkAsync(long id, long currentUserId, CancellationToken ct = default)
+            => Task.FromResult(new OperatorCompleteVisaWorkResult(false, id, null, string.Empty, 0m, "Not implemented"));
         Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
             long id,
             System.IO.Stream? rejectionDocStream,

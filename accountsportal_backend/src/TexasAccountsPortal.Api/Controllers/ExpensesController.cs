@@ -194,9 +194,14 @@ namespace TexasAccountsPortal.Api.Controllers
         [HttpGet]
         [Authorize(Policy = "RequireAccountant")]
         public async Task<ActionResult<IEnumerable<ExpenseResponse>>> GetExpenses(
-            CancellationToken cancellationToken)
+            [FromQuery] string? status = null,
+            [FromQuery] DateTime? startDate = null,
+            [FromQuery] DateTime? endDate = null,
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
+            CancellationToken cancellationToken = default)
         {
-            var response = await _expenseService.GetExpensesAsync(cancellationToken);
+            var response = await _expenseService.GetExpensesAsync(status, startDate, endDate, page, pageSize, cancellationToken);
             return Ok(response);
         }
 

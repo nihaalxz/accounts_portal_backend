@@ -158,6 +158,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.HasIndex(e => e.Status);
             builder.HasIndex(e => e.ExpenseDate);
             builder.HasIndex(e => e.ExpenseCategoryId);
+            builder.HasIndex(e => new { e.Status, e.CreatedAt });
 
             builder.Property(e => e.PaymentMethod)
                 .HasConversion(

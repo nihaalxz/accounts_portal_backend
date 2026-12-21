@@ -763,6 +763,23 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return null;
         }
 
+        public async Task<OperatorCompleteVisaWorkResult> CompleteOperatorVisaWorkAsync(long id, long processedBy, CancellationToken cancellationToken = default)
+        {
+            var response = await _httpClient.PostAsJsonAsync(
+                $"api/internal/operations/sales-visa/applications/{id}/operator-complete",
+                new { processedBy },
+                cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(ExtractErrorMessage(body) ?? $"Sales Portal returned {(int)response.StatusCode}");
+            }
+
+            var result = await response.Content.ReadFromJsonAsync<OperatorCompleteVisaWorkResult>(JsonOptions, cancellationToken: cancellationToken);
+            return result ?? new OperatorCompleteVisaWorkResult(true, id, null, "Operator Work Complete", 0m);
+        }
+
         public async Task<FinalizeVisaRejectionResult> FinalizeVisaRejectionAsync(
             long id,
             System.IO.Stream? rejectionDocStream,

@@ -130,6 +130,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.HasIndex(t => t.Status);
             builder.HasIndex(t => t.TransactionType);
             builder.HasIndex(t => new { t.ReferenceType, t.ReferenceId });
+            builder.HasIndex(t => new { t.Status, t.TransactionType, t.CreatedAt });
         }
     }
 
@@ -219,6 +220,8 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
                     v => v.ToString().ToLower(),
                     v => (FinancialTransactionStatus)System.Enum.Parse(typeof(FinancialTransactionStatus), v, true)
                 ).HasMaxLength(50);
+
+            builder.HasIndex(j => new { j.Status, j.CreatedAt });
         }
     }
 
@@ -330,6 +333,8 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(s => s.RowVersion)
                 .IsRowVersion()
                 .IsConcurrencyToken();
+
+            builder.HasIndex(s => new { s.Status, s.ExternalReference, s.CreatedAt });
         }
     }
 
@@ -360,6 +365,8 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(p => p.RowVersion)
                 .IsRowVersion()
                 .IsConcurrencyToken();
+
+            builder.HasIndex(p => new { p.Status, p.CreatedAt });
         }
     }
 
@@ -396,6 +403,8 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(s => s.RowVersion)
                 .IsRowVersion()
                 .IsConcurrencyToken();
+
+            builder.HasIndex(s => new { s.Status, s.CreatedAt });
         }
     }
 
@@ -414,6 +423,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(p => p.ReviewedByName).HasMaxLength(255);
             
             builder.HasIndex(p => new { p.EntityType, p.Status });
+            builder.HasIndex(p => new { p.Status, p.SubmittedAt });
         }
     }
 

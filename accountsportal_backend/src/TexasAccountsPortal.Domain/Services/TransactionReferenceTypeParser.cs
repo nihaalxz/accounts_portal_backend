@@ -64,6 +64,24 @@ namespace TexasAccountsPortal.Domain.Services
             };
         }
 
+        public static readonly TransactionReferenceType[] ExcludedTreasuryReferenceTypes =
+        {
+            TransactionReferenceType.Visa,
+            TransactionReferenceType.Flight,
+            TransactionReferenceType.Hotel,
+            TransactionReferenceType.Holiday,
+            TransactionReferenceType.Transport,
+            TransactionReferenceType.Vfs,
+            TransactionReferenceType.Other,
+            TransactionReferenceType.Sale,
+            TransactionReferenceType.Receipt,
+            TransactionReferenceType.Expense,
+            TransactionReferenceType.SupplierWallet,
+            TransactionReferenceType.SupplierCreditClearance,
+            TransactionReferenceType.SupplierPayment,
+            TransactionReferenceType.Salary
+        };
+
         public static bool IsBusinessReference(TransactionReferenceType refType)
         {
             return refType switch

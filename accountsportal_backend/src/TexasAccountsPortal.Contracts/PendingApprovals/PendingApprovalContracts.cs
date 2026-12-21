@@ -19,4 +19,16 @@ namespace TexasAccountsPortal.Contracts.PendingApprovals
         string? ReviewedByName,
         DateTime? ReviewedAt
     );
+
+    public record PendingApprovalsSummaryResponse(
+        int Approvals,
+        int Expenses,
+        int Transactions,
+        int Journals,
+        int PurchaseReturns,
+        int SalesReturns,
+        int SupplierSettlements,
+        int SalaryPayouts,
+        int Total
+    );
 }

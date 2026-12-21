@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Payroll;
+using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Domain.Services;
@@ -354,10 +355,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
             ));
         }
 
-        public async Task<IEnumerable<SalaryPaymentResponse>> GetSalaryPaymentsAsync(string? status = null, int? month = null, int? year = null, string? portalType = null, CancellationToken ct = default)
-        {
-            
+        public Task<IEnumerable<SalaryPaymentResponse>> GetSalaryPaymentsAsync(string? status = null, int? month = null, int? year = null, string? portalType = null, CancellationToken ct = default)
+            => GetSalaryPaymentsAsync(status, month, year, portalType, null, null, null, null, ct);
 
+        public async Task<IEnumerable<SalaryPaymentResponse>> GetSalaryPaymentsAsync(
+            string? status,
+            int? month,
+            int? year,
+            string? portalType,
+            DateTime? startDate,
+            DateTime? endDate,
+            int? page,
+            int? pageSize,
+            CancellationToken ct = default)
+        {
             var query = _dbContext.SalaryPayments
                 .Include(p => p.SalaryProfile)
                 .Include(p => p.CashAccount)
@@ -365,9 +376,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .AsNoTracking()
                 .AsQueryable();
 
-            if (!string.IsNullOrWhiteSpace(status))
+            var normalizedStatuses = string.IsNullOrWhiteSpace(status) || status.Trim().Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? Array.Empty<string>()
+                : status.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(s => s.ToLowerInvariant())
+                    .ToArray();
+
+            if (normalizedStatuses.Length == 1)
             {
-                query = query.Where(p => p.Status.ToLower() == status.ToLower());
+                var singleStatus = normalizedStatuses[0];
+                query = query.Where(p => p.Status.ToLower() == singleStatus);
+            }
+            else if (normalizedStatuses.Length > 1)
+            {
+                query = query.Where(p => normalizedStatuses.Contains(p.Status.ToLower()));
             }
 
             if (month.HasValue)
@@ -385,7 +407,31 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 query = query.Where(p => p.SalaryProfile != null && p.SalaryProfile.PortalType.ToLower() == portalType.ToLower());
             }
 
-            var payments = await query.OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+            var useUpdatedDate = normalizedStatuses.Contains("paid") || normalizedStatuses.Contains("cancelled");
+            if (startUtc.HasValue)
+            {
+                query = useUpdatedDate
+                    ? query.Where(p => (p.UpdatedAt ?? p.PaymentDate) >= startUtc.Value)
+                    : query.Where(p => p.PaymentDate >= startUtc.Value);
+            }
+
+            if (endUtc.HasValue)
+            {
+                query = useUpdatedDate
+                    ? query.Where(p => (p.UpdatedAt ?? p.PaymentDate) <= endUtc.Value)
+                    : query.Where(p => p.PaymentDate <= endUtc.Value);
+            }
+
+            IQueryable<SalaryPayment> ordered = query.OrderByDescending(p => p.CreatedAt);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                var safePage = Math.Max(1, page ?? 1);
+                var safePageSize = Math.Clamp(pageSize ?? 100, 1, 1000);
+                ordered = ordered.Skip((safePage - 1) * safePageSize).Take(safePageSize);
+            }
+
+            var payments = await ordered.ToListAsync(ct);
             if (!payments.Any())
             {
                 return Enumerable.Empty<SalaryPaymentResponse>();

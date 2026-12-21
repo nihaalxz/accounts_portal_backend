@@ -83,6 +83,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
                 .OnDelete(DeleteBehavior.Restrict);
 
             builder.HasIndex(p => new { p.SalaryProfileId, p.PayrollMonth, p.PayrollYear });
+            builder.HasIndex(p => new { p.Status, p.CreatedAt });
         }
     }
 
