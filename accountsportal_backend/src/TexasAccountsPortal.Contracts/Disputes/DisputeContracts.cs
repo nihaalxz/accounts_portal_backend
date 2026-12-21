@@ -30,7 +30,10 @@ namespace TexasAccountsPortal.Contracts.Disputes
         string? DocumentNumber = null,
         string? DisputableDocumentNumber = null,
         string? Iban = null,
-        string? Name = null
+        string? Name = null,
+        string? ClientType = null,
+        string? AgentName = null,
+        string? ApplicantName = null
     );
 
     public record DisputesDashboardResponse(
