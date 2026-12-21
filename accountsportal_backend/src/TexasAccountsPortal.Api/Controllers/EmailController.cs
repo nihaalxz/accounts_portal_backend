@@ -12,8 +12,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Application.Interfaces.Email;
 using TexasAccountsPortal.Contracts.Email;
+using TexasAccountsPortal.Contracts.SalesEntries;
 
 namespace TexasAccountsPortal.Api.Controllers;
 
@@ -26,15 +28,18 @@ public sealed class EmailController : ApiControllerBase
     private readonly IEmailService _emailService;
     private readonly IAiEmailDraftService _aiDraftService;
     private readonly ILogger<EmailController> _logger;
+    private readonly ISalesPortalClient? _salesPortalClient;
 
     public EmailController(
         IEmailService emailService,
         IAiEmailDraftService aiDraftService,
-        ILogger<EmailController> logger)
+        ILogger<EmailController> logger,
+        ISalesPortalClient? salesPortalClient = null)
     {
         _emailService = emailService;
         _aiDraftService = aiDraftService;
         _logger = logger;
+        _salesPortalClient = salesPortalClient;
     }
 
     private IActionResult MapEmailException(Exception ex, string title, long userId)
@@ -368,6 +373,37 @@ public sealed class EmailController : ApiControllerBase
         catch (Exception ex)
         {
             return MapEmailException(ex, "Delete Email Failed", userId);
+        }
+    }
+
+    [Authorize(Policy = "RequireMasterAccountant")]
+    [HttpGet("notification-logs")]
+    public async Task<IActionResult> GetNotificationEmailLogs(
+        [FromQuery] string? serviceType = null,
+        [FromQuery] long? serviceId = null,
+        [FromQuery] string? documentNumber = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        if (!TryGetUserId(out _)) return Unauthorized();
+        if (_salesPortalClient == null)
+        {
+            return Problem(detail: "Sales Portal integration is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable, title: "Service Unavailable");
+        }
+
+        try
+        {
+            var res = await _salesPortalClient.GetNotificationEmailLogsAsync(
+                serviceType, serviceId, documentNumber, status, search, page, pageSize, ct);
+            return Ok(res);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to fetch notification email logs from Sales Portal.");
+            return Problem(detail: $"Unable to fetch notification email logs: {ex.Message}", statusCode: StatusCodes.Status502BadGateway, title: "Sales Portal Error");
         }
     }
 

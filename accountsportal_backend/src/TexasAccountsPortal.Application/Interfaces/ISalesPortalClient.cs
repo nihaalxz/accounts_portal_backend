@@ -107,6 +107,15 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<bool> UpdateQuotationStatusAsync(string idOrDoc, string status, string? note = null, CancellationToken ct = default);
         Task<bool> AddProfitAdjustmentAsync(TexasAccountsPortal.Contracts.SalesEntries.SalesmanProfitAdjustmentRequest request, CancellationToken cancellationToken = default);
         Task<IEnumerable<SalesmanProfitAdjustmentHistoryResponse>> GetProfitAdjustmentsAsync(long? salesmanId = null, string? bookingType = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken cancellationToken = default);
+        Task<PagedResponse<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>> GetNotificationEmailLogsAsync(
+            string? serviceType = null,
+            long? serviceId = null,
+            string? documentNumber = null,
+            string? status = null,
+            string? search = null,
+            int page = 1,
+            int pageSize = 25,
+            CancellationToken ct = default);
     }
 
     public class SalesUserResponse

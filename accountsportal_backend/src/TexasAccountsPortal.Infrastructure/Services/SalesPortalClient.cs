@@ -1069,6 +1069,33 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
         }
 
+        public async Task<PagedResponse<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>> GetNotificationEmailLogsAsync(
+            string? serviceType = null,
+            long? serviceId = null,
+            string? documentNumber = null,
+            string? status = null,
+            string? search = null,
+            int page = 1,
+            int pageSize = 25,
+            CancellationToken ct = default)
+        {
+            var query = new List<string>
+            {
+                $"page={Math.Max(1, page)}",
+                $"pageSize={Math.Clamp(pageSize, 1, 100)}"
+            };
+            if (!string.IsNullOrWhiteSpace(serviceType)) query.Add($"serviceType={Uri.EscapeDataString(serviceType.Trim())}");
+            if (serviceId.HasValue && serviceId.Value > 0) query.Add($"serviceId={serviceId.Value}");
+            if (!string.IsNullOrWhiteSpace(documentNumber)) query.Add($"documentNumber={Uri.EscapeDataString(documentNumber.Trim())}");
+            if (!string.IsNullOrWhiteSpace(status)) query.Add($"status={Uri.EscapeDataString(status.Trim())}");
+            if (!string.IsNullOrWhiteSpace(search)) query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+            var res = await GetAsync<PagedResponse<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>>(
+                $"api/internal/operations/notification-email-logs?{string.Join("&", query)}",
+                ct);
+            return res ?? PagedResponse<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>.Create(new List<TexasAccountsPortal.Contracts.Email.NotificationEmailLogDto>(), 0, page, pageSize);
+        }
+
         public record BatchDocNoDto(string ServiceType, string ExternalReference, string DocumentNumber);
     }
 }

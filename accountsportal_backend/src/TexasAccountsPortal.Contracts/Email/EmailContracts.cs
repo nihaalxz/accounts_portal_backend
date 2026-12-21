@@ -165,3 +165,22 @@ public sealed record AiDraftEmailResponse(
     string Body,
     string ModelUsed
 );
+
+public sealed record NotificationEmailLogDto(
+    long Id,
+    string? NotificationId,
+    string ServiceType,
+    long ServiceId,
+    string? DocumentNumber,
+    string? ApplicantNames,
+    string TriggerEvent,
+    string RecipientType,
+    string? RecipientName,
+    string? RecipientEmail,
+    string Subject,
+    string Status,
+    string? ErrorMessage,
+    DateTime? SentAt,
+    DateTime CreatedAt,
+    DateTime UpdatedAt
+);
