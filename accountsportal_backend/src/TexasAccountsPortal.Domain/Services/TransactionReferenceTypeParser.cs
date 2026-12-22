@@ -64,7 +64,7 @@ namespace TexasAccountsPortal.Domain.Services
             };
         }
 
-        public static readonly TransactionReferenceType[] ExcludedTreasuryReferenceTypes =
+        public static readonly TransactionReferenceType?[] ExcludedTreasuryReferenceTypes =
         {
             TransactionReferenceType.Visa,
             TransactionReferenceType.Flight,
@@ -81,6 +81,27 @@ namespace TexasAccountsPortal.Domain.Services
             TransactionReferenceType.SupplierPayment,
             TransactionReferenceType.Salary
         };
+
+        public static System.Collections.Generic.HashSet<string> BuildBookingCandidateRefs(string? serviceType, string externalReference)
+        {
+            var set = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase) { externalReference };
+
+            var digits = System.Text.RegularExpressions.Regex.Match(externalReference, @"\d+").Value;
+            if (!string.IsNullOrEmpty(digits))
+            {
+                set.Add(digits);
+                var st = (serviceType ?? string.Empty).Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(st) || st.Contains("flight")) set.Add("FLI-" + digits);
+                if (string.IsNullOrEmpty(st) || st.Contains("hotel")) set.Add("HOT-" + digits);
+                if (string.IsNullOrEmpty(st) || st.Contains("visa")) set.Add("VISA-" + digits);
+                if (string.IsNullOrEmpty(st) || st.Contains("vfs")) set.Add("VFS-" + digits);
+                if (string.IsNullOrEmpty(st) || st.Contains("holiday") || st.Contains("pkg")) { set.Add("HOL-" + digits); set.Add("PKG-" + digits); }
+                if (string.IsNullOrEmpty(st) || st.Contains("transport")) set.Add("TRN-" + digits);
+                if (string.IsNullOrEmpty(st) || st.Contains("other")) set.Add("OTH-" + digits);
+            }
+
+            return set;
+        }
 
         public static bool IsBusinessReference(TransactionReferenceType refType)
         {

@@ -144,7 +144,7 @@ namespace TexasAccountsPortal.Api.Controllers
                 .Where(t => t.Status == FinancialTransactionStatus.Pending
                     && (t.TransactionType == FinancialTransactionType.Contra
                         || (t.TransactionType == FinancialTransactionType.Outgoing
-                            && (!t.ReferenceType.HasValue || !excludedRefs.Contains(t.ReferenceType.Value)))))
+                            && (t.ReferenceType == null || !excludedRefs.Contains(t.ReferenceType)))))
                 .CountAsync(ct);
 
             var journals = await _dbContext.Journals

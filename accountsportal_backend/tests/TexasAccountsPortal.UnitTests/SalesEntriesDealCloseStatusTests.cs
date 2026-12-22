@@ -47,8 +47,12 @@ namespace TexasAccountsPortal.UnitTests
         private sealed class DealCloseRecordingSalesPortalClient : FakeSalesPortalClient, ISalesPortalClient
         {
             public VisaApplicationDetailResponse? RemoteVisa { get; set; }
+            public List<VisaApplicationSummaryResponse> RemoteVisaList { get; set; } = new();
             public List<(string ServiceType, long Id, string Status, string? TargetProcessingStatus)> Calls { get; } = new();
             public List<(long Id, long ProcessedBy)> OperatorCompleteCalls { get; } = new();
+
+            Task<PagedResponse<VisaApplicationSummaryResponse>> ISalesPortalClient.GetVisaApplicationsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate, DateTime? endDate, CancellationToken ct)
+                => Task.FromResult(PagedResponse<VisaApplicationSummaryResponse>.Create(RemoteVisaList, RemoteVisaList.Count, page, pageSize));
 
             Task<VisaApplicationDetailResponse?> ISalesPortalClient.GetVisaApplicationByIdAsync(long id, CancellationToken ct)
                 => Task.FromResult(RemoteVisa != null && RemoteVisa.Id == id ? RemoteVisa : null);
@@ -256,6 +260,54 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal("Operator Work Complete", res.ProcessingStatus);
             var forwarded = Assert.Single(spClient.OperatorCompleteCalls);
             Assert.Equal((42L, 9L), forwarded);
+        }
+
+        [Fact]
+        public async Task GetVisaApplicationsAsync_EnrichesHasOperationsAlert_ForApprovedPaymentsAndRejectPending()
+        {
+            var (service, dbFactory, spClient) = CreateSut();
+            spClient.RemoteVisaList = new List<VisaApplicationSummaryResponse>
+            {
+                new(101, "Head A", "Visit", "customer", "Wallet", "under review", "success", 50m, 0m, 1, DateTime.UtcNow, "TXSVISA101"),
+                new(102, "Head B", "Visit", "customer", "Wallet", "processing", "success", 50m, 0m, 1, DateTime.UtcNow, "TXSVISA102"),
+                new(103, "Head C", "Visit", "customer", "Wallet", "under review", "success", 50m, 0m, 1, DateTime.UtcNow, "TXSVISA103", OperationClosed: true),
+                new(104, "Head D", "Visit", "customer", "Wallet", "Operator Work Complete", "success", 50m, 0m, 1, DateTime.UtcNow, "TXSVISA104"),
+                new(105, "Head E", "Visit", "customer", "Wallet", "reject_pending", "success", 50m, 0m, 1, DateTime.UtcNow, "TXSVISA105")
+            };
+
+            using (var db = dbFactory.CreateDbContext())
+            {
+                db.SupplierPayments.AddRange(
+                    // 101 has Approved payment -> should alert
+                    SupplierPayment.Create(2, 5m, PaymentMethod.Wallet, 8, externalReference: "101", serviceType: "Visa", initialStatus: FinancialTransactionStatus.Approved),
+                    // 102 only has Pending payment -> should NOT alert
+                    SupplierPayment.Create(2, 5m, PaymentMethod.Wallet, 8, externalReference: "102", serviceType: "Visa", initialStatus: FinancialTransactionStatus.Pending),
+                    // 103 has Approved payment but OperationClosed = true -> should NOT alert
+                    SupplierPayment.Create(2, 5m, PaymentMethod.Wallet, 8, externalReference: "103", serviceType: "Visa", initialStatus: FinancialTransactionStatus.Approved),
+                    // 104 has Approved payment but already Operator Work Complete -> should NOT alert
+                    SupplierPayment.Create(2, 5m, PaymentMethod.Wallet, 8, externalReference: "104", serviceType: "Visa", initialStatus: FinancialTransactionStatus.Approved)
+                );
+                await db.SaveChangesAsync();
+            }
+
+            var page = await service.GetVisaApplicationsAsync(1, 10, null, null, null, null, CancellationToken.None);
+
+            var r101 = Assert.Single(page.Items, x => x.Id == 101);
+            var r102 = Assert.Single(page.Items, x => x.Id == 102);
+            var r103 = Assert.Single(page.Items, x => x.Id == 103);
+            var r104 = Assert.Single(page.Items, x => x.Id == 104);
+            var r105 = Assert.Single(page.Items, x => x.Id == 105);
+
+            Assert.True(r101.HasApprovedSupplierPayment);
+            Assert.True(r101.HasOperationsAlert);
+
+            Assert.False(r102.HasApprovedSupplierPayment);
+            Assert.False(r102.HasOperationsAlert);
+
+            Assert.False(r103.HasOperationsAlert);
+            Assert.False(r104.HasOperationsAlert);
+
+            Assert.True(r105.HasOperationsAlert);
         }
     }
 }

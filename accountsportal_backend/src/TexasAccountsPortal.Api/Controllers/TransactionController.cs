@@ -154,7 +154,7 @@ namespace TexasAccountsPortal.Api.Controllers
                 query = query.Where(t =>
                     t.TransactionType == FinancialTransactionType.Contra
                     || (t.TransactionType == FinancialTransactionType.Outgoing
-                        && (!t.ReferenceType.HasValue || !excludedRefs.Contains(t.ReferenceType.Value))));
+                        && (t.ReferenceType == null || !excludedRefs.Contains(t.ReferenceType))));
             }
 
             // Search filter across ID, DocumentNumber, Description, ReferenceId, SupplierName, Party/Bank/Account/User names

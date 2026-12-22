@@ -175,7 +175,9 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         string? SupplierName = null,
         string? Supplier = null,
         string? CountryName = null,
-        string? Country = null
+        string? Country = null,
+        bool HasApprovedSupplierPayment = false,
+        bool HasOperationsAlert = false
     );
 
     public record VisaApplicantResponse(

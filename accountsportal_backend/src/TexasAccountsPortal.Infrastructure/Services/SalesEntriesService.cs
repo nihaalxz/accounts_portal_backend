@@ -15,6 +15,7 @@ using TexasAccountsPortal.Contracts.Notifications;
 using TexasAccountsPortal.Domain.Common;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
+using TexasAccountsPortal.Domain.Services;
 using TexasAccountsPortal.Infrastructure.Data;
 
 namespace TexasAccountsPortal.Infrastructure.Services
@@ -71,7 +72,74 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         public async Task<PagedResponse<VisaApplicationSummaryResponse>> GetVisaApplicationsAsync(int page, int pageSize, string? status, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
         {
-            return await _salesPortalClient.GetVisaApplicationsAsync(page, pageSize, status, search, startDate, endDate, ct);
+            var result = await _salesPortalClient.GetVisaApplicationsAsync(page, pageSize, status, search, startDate, endDate, ct);
+            if (result?.Items == null || result.Items.Count == 0)
+            {
+                return result!;
+            }
+
+            var candidateRefsById = new Dictionary<long, HashSet<string>>();
+            var allCandidateRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in result.Items)
+            {
+                var norm = (item.ProcessingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace('_', ' ');
+                if (!item.OperationClosed && (norm == "under review" || norm == "processing"))
+                {
+                    var refs = TransactionReferenceTypeParser.BuildBookingCandidateRefs("visa", item.Id.ToString());
+                    if (!string.IsNullOrWhiteSpace(item.DocumentNumber))
+                    {
+                        refs.Add(item.DocumentNumber.Trim());
+                    }
+                    candidateRefsById[item.Id] = refs;
+                    foreach (var r in refs)
+                    {
+                        allCandidateRefs.Add(r);
+                    }
+                }
+            }
+
+            var matchedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (allCandidateRefs.Count > 0)
+            {
+                var visaAliases = GetServiceTypeAliases("visa_application");
+                var refList = allCandidateRefs.ToList();
+
+                using var localDb = _dbContextFactory.CreateDbContext();
+                var approvedRefs = await localDb.SupplierPayments
+                    .AsNoTracking()
+                    .Where(p => p.Status == FinancialTransactionStatus.Approved &&
+                                p.ExternalReference != null &&
+                                refList.Contains(p.ExternalReference) &&
+                                (p.ServiceType == null || visaAliases.Contains(p.ServiceType)))
+                    .Select(p => p.ExternalReference!)
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                foreach (var r in approvedRefs)
+                {
+                    matchedRefs.Add(r);
+                }
+            }
+
+            var enrichedItems = result.Items.Select(item =>
+            {
+                var norm = (item.ProcessingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace('_', ' ');
+                bool isRejectPending = norm == "reject pending";
+                bool hasApprovedPayment = candidateRefsById.TryGetValue(item.Id, out var itemRefs) &&
+                                          itemRefs.Any(r => matchedRefs.Contains(r));
+                bool canCompleteOperatorWork = !item.OperationClosed &&
+                                               hasApprovedPayment &&
+                                               (norm == "under review" || norm == "processing");
+
+                return item with
+                {
+                    HasApprovedSupplierPayment = hasApprovedPayment,
+                    HasOperationsAlert = isRejectPending || canCompleteOperatorWork
+                };
+            }).ToList();
+
+            return result with { Items = enrichedItems };
         }
 
         public async Task<SalesEntryDetailResponse<VisaApplicationDetailResponse>?> GetVisaApplicationByIdAsync(long id, CancellationToken ct)

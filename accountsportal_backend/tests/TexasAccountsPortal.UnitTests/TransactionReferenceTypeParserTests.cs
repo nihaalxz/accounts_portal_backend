@@ -1,5 +1,8 @@
+using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Domain.Services;
+using TexasAccountsPortal.Infrastructure.Data;
 using Xunit;
 
 namespace TexasAccountsPortal.UnitTests
@@ -41,6 +44,27 @@ namespace TexasAccountsPortal.UnitTests
             Assert.True(TransactionReferenceTypeParser.IsBusinessReference(TransactionReferenceType.Visa));
             Assert.True(TransactionReferenceTypeParser.IsBusinessReference(TransactionReferenceType.Receipt));
             Assert.False(TransactionReferenceTypeParser.IsBusinessReference(TransactionReferenceType.Salary));
+        }
+
+        [Fact]
+        public void ExcludedTreasuryReferenceTypes_SqlServerQueryTranslation_Succeeds()
+        {
+            var options = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseSqlServer("Server=.;Database=Dummy;")
+                .Options;
+            using var db = new AccountsDbContext(options);
+
+            var excludedRefs = TransactionReferenceTypeParser.ExcludedTreasuryReferenceTypes;
+            var sql = db.Transactions
+                .AsNoTracking()
+                .Where(t => t.Status == FinancialTransactionStatus.Pending
+                    && (t.TransactionType == FinancialTransactionType.Contra
+                        || (t.TransactionType == FinancialTransactionType.Outgoing
+                            && (t.ReferenceType == null || !excludedRefs.Contains(t.ReferenceType)))))
+                .ToQueryString();
+
+            Assert.Contains("NOT IN", sql);
+            Assert.Contains("OPENJSON", sql);
         }
     }
 }
