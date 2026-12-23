@@ -24,6 +24,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
         private readonly ISettlementApprovalService _approvalService;
         private readonly ITransactionalExecutor _executor;
         private readonly IIdempotencyRecoveryStore _recoveryStore;
+        private readonly IOperationalPortalClient? _operationalPortalClient;
 
         public SettlementService(
             IAccountsDbContext dbContext,
@@ -31,7 +32,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             IDocumentNumberGenerator documentNumberGenerator,
             ISettlementApprovalService approvalService,
             ITransactionalExecutor executor,
-            IIdempotencyRecoveryStore recoveryStore)
+            IIdempotencyRecoveryStore recoveryStore,
+            IOperationalPortalClient? operationalPortalClient = null)
         {
             _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
             _salesPortalClient = salesPortalClient ?? throw new ArgumentNullException(nameof(salesPortalClient));
@@ -39,6 +41,59 @@ namespace TexasAccountsPortal.Infrastructure.Services
             _approvalService = approvalService ?? throw new ArgumentNullException(nameof(approvalService));
             _executor = executor ?? throw new ArgumentNullException(nameof(executor));
             _recoveryStore = recoveryStore ?? throw new ArgumentNullException(nameof(recoveryStore));
+            _operationalPortalClient = operationalPortalClient;
+        }
+
+        private static bool IsExternalGovtSyncedPayment(SupplierPayment p) =>
+            !string.IsNullOrWhiteSpace(p.SalesFeeRowKey)
+            || string.Equals(p.ServiceType, "Government Fee", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.ServiceType, "govt_fee", StringComparison.OrdinalIgnoreCase)
+            || (p.Description != null && p.Description.Contains("Government Payment Log", StringComparison.OrdinalIgnoreCase));
+
+        private async Task<Dictionary<long, string>> ResolveOperationalUserNamesAsync(
+            IEnumerable<long> operatorIds,
+            CancellationToken cancellationToken)
+        {
+            var dict = new Dictionary<long, string>();
+            var distinctIds = operatorIds.Where(id => id > 0).Distinct().ToList();
+            if (distinctIds.Count == 0) return dict;
+
+            var missing = false;
+            foreach (var id in distinctIds)
+            {
+                if (TransactionPresentationMapper.ExternalOpsUsersCache.TryGetValue(id, out var cachedName))
+                {
+                    dict[id] = cachedName;
+                }
+                else
+                {
+                    missing = true;
+                }
+            }
+
+            if (missing && _operationalPortalClient != null)
+            {
+                try
+                {
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(1200));
+                    var opsUsers = await _operationalPortalClient.GetOperationalUsersAsync(timeoutCts.Token);
+                    foreach (var ou in opsUsers)
+                    {
+                        if (!string.IsNullOrWhiteSpace(ou.Name))
+                        {
+                            TransactionPresentationMapper.ExternalOpsUsersCache[ou.Id] = ou.Name;
+                            dict[ou.Id] = ou.Name;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort lookup; falls back to Operator #{id}
+                }
+            }
+
+            return dict;
         }
 
         public Task<IEnumerable<SupplierPaymentResponse>> GetSupplierPaymentsAsync(
@@ -112,14 +167,35 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 return Array.Empty<SupplierPaymentResponse>();
             }
 
-            var userIds = items.Select(i => i.RequestedByUserId).Distinct().ToList();
-            var users = await _dbContext.Users
-                .AsNoTracking()
-                .Where(u => userIds.Contains(u.Id))
-                .ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken);
+            var accountsUserIds = items
+                .Where(p => !IsExternalGovtSyncedPayment(p))
+                .Select(i => i.RequestedByUserId)
+                .Distinct()
+                .ToList();
+            var users = accountsUserIds.Any()
+                ? await _dbContext.Users
+                    .AsNoTracking()
+                    .Where(u => accountsUserIds.Contains(u.Id))
+                    .ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken)
+                : new Dictionary<long, string>();
 
-            return items.Select(p => MapToPaymentResponse(p,
-                users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null));
+            var opsIds = items
+                .Where(IsExternalGovtSyncedPayment)
+                .Select(i => i.RequestedByUserId)
+                .Distinct()
+                .ToList();
+            var opsUsers = await ResolveOperationalUserNamesAsync(opsIds, cancellationToken);
+
+            return items.Select(p =>
+            {
+                string? creatorName = IsExternalGovtSyncedPayment(p)
+                    ? (opsUsers.TryGetValue(p.RequestedByUserId, out var opName)
+                        ? opName
+                        : (p.RequestedByUserId == 1 ? "Admin" : $"Operator #{p.RequestedByUserId}"))
+                    : (users.TryGetValue(p.RequestedByUserId, out var creator) ? creator : null);
+
+                return MapToPaymentResponse(p, creatorName);
+            });
         }
 
         public Task<IEnumerable<PurchaseReturnResponse>> GetPurchaseReturnsAsync(
@@ -278,7 +354,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             if (payment == null) return null;
 
-            var creatorName = await ResolveUserNameAsync(payment.RequestedByUserId, cancellationToken);
+            var creatorName = IsExternalGovtSyncedPayment(payment)
+                ? ((await ResolveOperationalUserNamesAsync(new[] { payment.RequestedByUserId }, cancellationToken))
+                    .TryGetValue(payment.RequestedByUserId, out var opName)
+                    ? opName
+                    : (payment.RequestedByUserId == 1 ? "Admin" : $"Operator #{payment.RequestedByUserId}"))
+                : await ResolveUserNameAsync(payment.RequestedByUserId, cancellationToken);
             string? bankName = payment.SourceBankId.HasValue
                 ? await _dbContext.Banks.AsNoTracking().Where(b => b.Id == payment.SourceBankId.Value).Select(b => b.BankName).FirstOrDefaultAsync(cancellationToken)
                 : null;

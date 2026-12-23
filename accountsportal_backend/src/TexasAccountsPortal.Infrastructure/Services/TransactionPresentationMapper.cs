@@ -16,6 +16,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
     public class TransactionPresentationMapper : ITransactionPresentationMapper
     {
         public static readonly ConcurrentDictionary<long, string> ExternalUsersCache = new();
+        public static readonly ConcurrentDictionary<long, string> ExternalOpsUsersCache = new();
         public static readonly ConcurrentDictionary<long, string> ExternalHeadsCache = new();
 
         private readonly IAccountsDbContext _dbContext;
@@ -54,7 +55,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var rawItems = transactions.ToList();
             if (!rawItems.Any()) return new List<TransactionResponse>();
 
-            // 1. Gather all user IDs and head recipient IDs separately
+            // 1. Gather Accounts user IDs, Ops-synced user IDs, and head recipient IDs separately
             var headRecipientIds = rawItems
                 .Where(t => (t.RecipientType == RecipientType.Head || (!t.RecipientType.HasValue && !t.SupplierId.HasValue)) && t.RecipientId.HasValue)
                 .Select(t => t.RecipientId!.Value)
@@ -62,7 +63,61 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .Distinct()
                 .ToList();
 
+            var opsSyncedTxs = new HashSet<FinancialTransaction>(ReferenceEqualityComparer.Instance);
+            var opsSyncedCandidateRefs = rawItems
+                .Where(t => t.TransactionType == FinancialTransactionType.Outgoing
+                            && t.SupplierId.HasValue
+                            && !string.IsNullOrWhiteSpace(t.ReferenceId)
+                            && t.CreatedBy > 0)
+                .Select(t => t.ReferenceId!)
+                .Distinct()
+                .ToList();
+
+            if (opsSyncedCandidateRefs.Any())
+            {
+                var syncedPayments = await _dbContext.SupplierPayments
+                    .AsNoTracking()
+                    .Where(sp => sp.ExternalReference != null
+                                 && opsSyncedCandidateRefs.Contains(sp.ExternalReference)
+                                 && sp.SupplierId.HasValue
+                                 && (!string.IsNullOrEmpty(sp.SalesFeeRowKey)
+                                     || sp.ServiceType == "Government Fee"
+                                     || sp.ServiceType == "govt_fee"
+                                     || (sp.Description != null && sp.Description.Contains("Government"))))
+                    .Select(sp => new
+                    {
+                        sp.ExternalReference,
+                        SupplierId = sp.SupplierId!.Value,
+                        sp.Amount,
+                        sp.RequestedByUserId,
+                        sp.ApprovedByUserId
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var t in rawItems)
+                {
+                    if (t.TransactionType != FinancialTransactionType.Outgoing
+                        || !t.SupplierId.HasValue
+                        || string.IsNullOrWhiteSpace(t.ReferenceId)
+                        || t.CreatedBy <= 0)
+                    {
+                        continue;
+                    }
+
+                    if (syncedPayments.Any(sp =>
+                        sp.ExternalReference == t.ReferenceId
+                        && sp.SupplierId == t.SupplierId.Value
+                        && sp.Amount == t.Amount
+                        && sp.RequestedByUserId == t.CreatedBy
+                        && (!t.ApprovedBy.HasValue || !sp.ApprovedByUserId.HasValue || sp.ApprovedByUserId.Value == t.ApprovedBy.Value)))
+                    {
+                        opsSyncedTxs.Add(t);
+                    }
+                }
+            }
+
             var userIds = rawItems
+                .Where(t => t.CreatedBy > 0 && !opsSyncedTxs.Contains(t))
                 .Select(t => t.CreatedBy)
                 .Concat(rawItems.Where(t => t.ApprovedBy.HasValue).Select(t => t.ApprovedBy!.Value))
                 .Concat(rawItems.Where(t => t.RejectedBy.HasValue).Select(t => t.RejectedBy!.Value))
@@ -70,12 +125,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .Distinct()
                 .ToList();
 
-            var usersDict = await _dbContext.Users
-                .AsNoTracking()
-                .Where(u => userIds.Contains(u.Id))
-                .ToDictionaryAsync(u => u.Id, u => u.Name, ct);
+            var opsUserIds = rawItems
+                .Where(t => t.CreatedBy > 0 && opsSyncedTxs.Contains(t))
+                .Select(t => t.CreatedBy)
+                .Distinct()
+                .ToList();
 
-            // Check cache for missing users
+            var usersDict = userIds.Any()
+                ? await _dbContext.Users
+                    .AsNoTracking()
+                    .Where(u => userIds.Contains(u.Id))
+                    .ToDictionaryAsync(u => u.Id, u => u.Name, ct)
+                : new Dictionary<long, string>();
+
+            // Check cache for missing Accounts/Sales users
             var missingUserIds = userIds.Where(id => !usersDict.ContainsKey(id)).ToList();
             foreach (var id in missingUserIds)
             {
@@ -85,16 +148,26 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
-            // Fetch missing users from external portals if needed
+            var opsUsersDict = new Dictionary<long, string>();
+            foreach (var id in opsUserIds)
+            {
+                if (ExternalOpsUsersCache.TryGetValue(id, out var cachedOpName))
+                {
+                    opsUsersDict[id] = cachedOpName;
+                }
+            }
+
             var stillMissingIds = userIds.Where(id => !usersDict.ContainsKey(id)).ToList();
-            if (stillMissingIds.Any())
+            var missingOpsIds = opsUserIds.Where(id => !opsUsersDict.ContainsKey(id)).ToList();
+
+            if (stillMissingIds.Any() || missingOpsIds.Any())
             {
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(1200));
 
                 var fetchTasks = new List<Task>();
 
-                if (_salesPortalClient != null)
+                if (stillMissingIds.Any() && _salesPortalClient != null)
                 {
                     fetchTasks.Add(Task.Run(async () =>
                     {
@@ -114,7 +187,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }, timeoutCts.Token));
                 }
 
-                if (_operationalPortalClient != null)
+                if ((missingOpsIds.Any() || stillMissingIds.Any()) && _operationalPortalClient != null)
                 {
                     fetchTasks.Add(Task.Run(async () =>
                     {
@@ -125,7 +198,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             {
                                 if (!string.IsNullOrWhiteSpace(ou.Name))
                                 {
-                                    ExternalUsersCache[ou.Id] = ou.Name;
+                                    ExternalOpsUsersCache[ou.Id] = ou.Name;
+                                    if (!opsUsersDict.ContainsKey(ou.Id)) opsUsersDict[ou.Id] = ou.Name;
                                     if (!usersDict.ContainsKey(ou.Id)) usersDict[ou.Id] = ou.Name;
                                 }
                             }
@@ -321,10 +395,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     ? t.DocumentNumber
                     : $"TXSTRN{t.Id:D6}";
 
-                // User names
-                string? createdByName = t.CreatedBy > 0 && usersDict.TryGetValue(t.CreatedBy, out var cb)
-                    ? cb
-                    : (t.CreatedBy > 0 ? $"User #{t.CreatedBy}" : (!string.IsNullOrEmpty(t.ReferenceId) ? "Automated Post" : "System"));
+                // User names (Operations-synced govt payments resolve against Operations Portal users, never colliding Accounts IDs)
+                string? createdByName = opsSyncedTxs.Contains(t)
+                    ? (opsUsersDict.TryGetValue(t.CreatedBy, out var opName)
+                        ? opName
+                        : (t.CreatedBy == 1 ? "Admin" : $"Operator #{t.CreatedBy}"))
+                    : (t.CreatedBy > 0 && usersDict.TryGetValue(t.CreatedBy, out var cb)
+                        ? cb
+                        : (t.CreatedBy > 0 ? $"User #{t.CreatedBy}" : (!string.IsNullOrEmpty(t.ReferenceId) ? "Automated Post" : "System")));
 
                 string? approvedByName = t.ApprovedBy.HasValue
                     ? (usersDict.TryGetValue(t.ApprovedBy.Value, out var ab) ? ab : $"User #{t.ApprovedBy.Value}")
