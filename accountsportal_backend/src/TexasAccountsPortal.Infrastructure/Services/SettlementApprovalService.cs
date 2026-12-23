@@ -283,7 +283,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
             try
             {
-                using var notifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var notifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 var notifyTask = salesPortalClient.NotifySupplierPaymentApprovedAsync(serviceType, externalReference, notifyCts.Token);
                 if (notifyTask != null)
                 {

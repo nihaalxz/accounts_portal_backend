@@ -980,13 +980,49 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (string.IsNullOrWhiteSpace(serviceType) || string.IsNullOrWhiteSpace(externalReference)) return;
             var normType = TransactionReferenceTypeParser.Normalize(serviceType)?.ToString() ?? serviceType;
             var url = $"api/internal/profit/refresh/{Uri.EscapeDataString(normType)}/{Uri.EscapeDataString(externalReference)}";
-            try
+
+            const int maxAttempts = 2;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                await _httpClient.PostAsync(url, null, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to notify Sales Portal of approved supplier payment for {Type} {Ref}", normType, externalReference);
+                try
+                {
+                    var response = await _httpClient.PostAsync(url, null, cancellationToken);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        return;
+                    }
+
+                    var statusCode = (int)response.StatusCode;
+                    if (attempt < maxAttempts && statusCode >= 500)
+                    {
+                        _logger.LogWarning(
+                            "Sales Portal returned HTTP {StatusCode} notifying approved supplier payment for {Type} {Ref} (attempt {Attempt}/{Max}); retrying.",
+                            statusCode, normType, externalReference, attempt, maxAttempts);
+                        await Task.Delay(750, cancellationToken);
+                        continue;
+                    }
+
+                    _logger.LogWarning(
+                        "Sales Portal returned HTTP {StatusCode} notifying approved supplier payment for {Type} {Ref}.",
+                        statusCode, normType, externalReference);
+                    return;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (attempt < maxAttempts)
+                {
+                    _logger.LogWarning(ex,
+                        "Transient error notifying Sales Portal of approved supplier payment for {Type} {Ref} (attempt {Attempt}/{Max}); retrying.",
+                        normType, externalReference, attempt, maxAttempts);
+                    await Task.Delay(750, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to notify Sales Portal of approved supplier payment for {Type} {Ref}", normType, externalReference);
+                    return;
+                }
             }
         }
 
