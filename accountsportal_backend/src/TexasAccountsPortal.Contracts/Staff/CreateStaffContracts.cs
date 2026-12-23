@@ -49,4 +49,12 @@ namespace TexasAccountsPortal.Contracts.Staff
     public record UpdateHrStaffStatusRequest(
         bool IsActive
     );
+
+    public record UpdateStaffStatusRequest(
+        bool IsActive
+    );
+
+    public record UpdateStaffPasswordRequest(
+        string NewPassword
+    );
 }

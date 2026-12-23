@@ -14,6 +14,7 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateHrUserStatusAsync(long id, bool isActive, CancellationToken ct = default);
         Task UpdateHrUserRoleAsync(long id, string role, CancellationToken ct = default);
         Task UpdateHrUserEmailAsync(long id, string newEmail, CancellationToken ct = default);
+        Task UpdateHrUserPasswordAsync(long id, string newPassword, CancellationToken ct = default);
 
         Task<List<StaffLeaveRequestResponse>> GetStaffLeaveRequestsAsync(string portalType, long portalUserId, string? staffEmail, CancellationToken ct = default);
         Task<StaffLeaveRequestResponse> SubmitStaffLeaveRequestAsync(MultipartFormDataContent formData, CancellationToken ct = default);

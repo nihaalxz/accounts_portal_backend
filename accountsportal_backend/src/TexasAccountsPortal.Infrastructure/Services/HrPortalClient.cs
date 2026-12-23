@@ -99,6 +99,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             await EnsureSuccessAsync(response, "HR email update", ct);
         }
 
+        public async Task UpdateHrUserPasswordAsync(long id, string newPassword, CancellationToken ct = default)
+        {
+            var response = await _httpClient.PutAsJsonAsync($"api/internal/staff/{id}/password", new { newPassword }, ct);
+            await EnsureSuccessAsync(response, "HR password reset", ct);
+        }
+
         public async Task<List<StaffLeaveRequestResponse>> GetStaffLeaveRequestsAsync(
             string portalType,
             long portalUserId,

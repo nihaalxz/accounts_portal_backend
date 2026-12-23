@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
@@ -483,6 +485,214 @@ namespace TexasAccountsPortal.Api.Controllers
 
             await _hrPortalClient.UpdateHrUserEmailAsync(id, request.NewEmail.Trim(), ct);
             return Ok(new { Message = "HR staff email updated successfully." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/accounts/{id}/status
+        /// Activates or deactivates an Accounts Portal staff user and revokes active refresh tokens on deactivation.
+        /// </summary>
+        [HttpPut("accounts/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateAccountsStaffStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffStatusRequest request,
+            CancellationToken ct = default)
+        {
+            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (user == null)
+                return NotFound(new { Message = "Accounts staff user not found." });
+
+            var currentUserId = GetCurrentUserId();
+            if (!request.IsActive && currentUserId == id)
+                return BadRequest(new { Message = "You cannot deactivate your own account." });
+
+            if (!request.IsActive && user.IsMasterAccountant())
+            {
+                var otherActiveMasters = await _dbContext.Users
+                    .AsNoTracking()
+                    .CountAsync(u => u.Id != id && u.IsActive &&
+                        (u.UserType == "master_accountant" || u.UserType == "Master Accountant" || u.UserType == "MasterAccountant"), ct);
+
+                if (otherActiveMasters == 0)
+                    return BadRequest(new { Message = "Cannot deactivate the last active Master Accountant." });
+            }
+
+            user.IsActive = request.IsActive;
+            user.UpdatedAt = DateTime.UtcNow;
+
+            if (!request.IsActive)
+            {
+                await RevokeAccountsUserRefreshTokensAsync(id, ct);
+            }
+
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new
+            {
+                Message = $"Accounts staff user '{user.Name}' {(user.IsActive ? "activated" : "deactivated")} successfully.",
+                IsActive = user.IsActive
+            });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/accounts/{id}/password
+        /// Resets the password for an Accounts Portal staff user and revokes existing refresh tokens.
+        /// </summary>
+        [HttpPut("accounts/{id:long}/password")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ResetAccountsStaffPassword(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffPasswordRequest request,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+                return BadRequest(new { Message = "Password must be at least 6 characters long." });
+
+            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (user == null)
+                return NotFound(new { Message = "Accounts staff user not found." });
+
+            user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword.Trim());
+            user.UpdatedAt = DateTime.UtcNow;
+            await RevokeAccountsUserRefreshTokensAsync(id, ct);
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new { Message = $"Password updated successfully for '{user.Name}'." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/sales/{id}/status
+        /// Activates or deactivates a Sales Portal staff user.
+        /// </summary>
+        [HttpPut("sales/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateSalesStaffStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffStatusRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                await _salesPortalClient.ToggleSalesUserStatusAsync(id, request.IsActive, ct);
+                return Ok(new
+                {
+                    Message = $"Sales staff user {(request.IsActive ? "activated" : "deactivated")} successfully.",
+                    IsActive = request.IsActive
+                });
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode((int)(ex.StatusCode ?? HttpStatusCode.BadGateway), new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/sales/{id}/password
+        /// Resets the password for a Sales Portal staff user.
+        /// </summary>
+        [HttpPut("sales/{id:long}/password")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ResetSalesStaffPassword(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffPasswordRequest request,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+                return BadRequest(new { Message = "Password must be at least 6 characters long." });
+
+            try
+            {
+                await _salesPortalClient.ResetSalesUserPasswordAsync(id, request.NewPassword.Trim(), ct);
+                return Ok(new { Message = "Sales staff password updated successfully." });
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode((int)(ex.StatusCode ?? HttpStatusCode.BadGateway), new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/operational/{id}/status
+        /// Activates or deactivates an Operational Portal staff user.
+        /// </summary>
+        [HttpPut("operational/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateOperationalStaffStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffStatusRequest request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                await _operationalPortalClient.ToggleOperationalUserStatusAsync(id, request.IsActive, ct);
+                return Ok(new
+                {
+                    Message = $"Operational staff user {(request.IsActive ? "activated" : "deactivated")} successfully.",
+                    IsActive = request.IsActive
+                });
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode((int)(ex.StatusCode ?? HttpStatusCode.BadGateway), new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/operational/{id}/password
+        /// Resets the password for an Operational Portal staff user.
+        /// </summary>
+        [HttpPut("operational/{id:long}/password")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ResetOperationalStaffPassword(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffPasswordRequest request,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+                return BadRequest(new { Message = "Password must be at least 6 characters long." });
+
+            try
+            {
+                await _operationalPortalClient.ResetOperationalUserPasswordAsync(id, request.NewPassword.Trim(), ct);
+                return Ok(new { Message = "Operational staff password updated successfully." });
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode((int)(ex.StatusCode ?? HttpStatusCode.BadGateway), new { Message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/hr/{id}/password
+        /// Resets the password for an HR Portal user.
+        /// </summary>
+        [HttpPut("hr/{id:long}/password")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ResetHrStaffPassword(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffPasswordRequest request,
+            CancellationToken ct = default)
+        {
+            if (_hrPortalClient == null)
+                return StatusCode(503, new { Message = "HR Portal integration is not configured." });
+
+            if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+                return BadRequest(new { Message = "Password must be at least 6 characters long." });
+
+            await _hrPortalClient.UpdateHrUserPasswordAsync(id, request.NewPassword.Trim(), ct);
+            return Ok(new { Message = "HR staff password updated successfully." });
+        }
+
+        private async Task RevokeAccountsUserRefreshTokensAsync(long userId, CancellationToken ct)
+        {
+            var activeTokens = await _dbContext.RefreshTokens
+                .Where(r => r.UserId == userId && !r.RevokedAt.HasValue)
+                .ToListAsync(ct);
+
+            foreach (var token in activeTokens)
+            {
+                token.Revoke();
+            }
         }
     }
 }
