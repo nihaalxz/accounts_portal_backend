@@ -967,6 +967,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         private static SalesReturnResponse MapToSalesResponse(SalesReturn r)
         {
+            var effectiveSourceType = !r.SourceBankId.HasValue && !r.SourceAccountId.HasValue
+                ? "wallet"
+                : r.SourceType;
+
             return new SalesReturnResponse(
                 r.Id,
                 r.DocumentNumber,
@@ -989,7 +993,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 r.CorrelationId,
                 r.CreatedAt,
                 r.UpdatedAt,
-                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null
+                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null,
+                null,
+                effectiveSourceType,
+                r.SourceBankId,
+                r.SourceAccountId
             );
         }
 

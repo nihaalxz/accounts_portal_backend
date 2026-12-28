@@ -22,6 +22,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
         private readonly IIdempotencyRecoveryStore _idempotencyStore;
         private readonly IPaymentEngine _paymentEngine;
         private readonly ILedgerNotificationService _ledgerNotificationService;
+        private readonly ISalesPortalClient? _salesPortalClient;
 
         public ExpenseApprovalService(
             IAccountsDbContext db,
@@ -31,7 +32,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             IAccountingMappingProvider mappingProvider,
             IIdempotencyRecoveryStore idempotencyStore,
             IPaymentEngine paymentEngine,
-            ILedgerNotificationService ledgerNotificationService)
+            ILedgerNotificationService ledgerNotificationService,
+            ISalesPortalClient? salesPortalClient = null)
         {
             _db = db;
             _transact = transact;
@@ -41,6 +43,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             _idempotencyStore = idempotencyStore;
             _paymentEngine = paymentEngine;
             _ledgerNotificationService = ledgerNotificationService;
+            _salesPortalClient = salesPortalClient;
         }
 
         public async Task<ExpenseResponse> ApproveExpenseAsync(
@@ -197,6 +200,22 @@ namespace TexasAccountsPortal.Infrastructure.Services
                                 }
                                 else if (txn.RecipientType == RecipientType.Head && txn.RecipientId.HasValue)
                                 {
+                                    if (_salesPortalClient != null)
+                                    {
+                                        var head = await _salesPortalClient.GetHeadByIdAsync(txn.RecipientId.Value, ct);
+                                        if (head != null)
+                                        {
+                                            if (head.Wallet <= 0)
+                                            {
+                                                throw new InvalidOperationException("Cannot withdraw negative balance or zero balance.");
+                                            }
+                                            if (txn.Amount > head.Wallet)
+                                            {
+                                                throw new InvalidOperationException($"Withdrawal amount cannot exceed available balance ({head.Wallet:N3} BHD).");
+                                            }
+                                        }
+                                    }
+
                                     var outbox = new OutboxMessage
                                     {
                                         MessageType = "DebitHeadWallet",

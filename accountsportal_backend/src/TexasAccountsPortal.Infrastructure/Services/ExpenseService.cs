@@ -250,7 +250,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             // Legacy catch-up for unlinked wallet withdrawal transactions as Expenses
             var unlinkedWithdrawals = await _db.Transactions
                 .AsNoTracking()
-                .Where(t => t.TransactionType == FinancialTransactionType.Outgoing &&
+                .Where(t => t.Status == FinancialTransactionStatus.Approved &&
+                            t.TransactionType == FinancialTransactionType.Outgoing &&
                             (t.RecipientType == RecipientType.Agent || t.RecipientType == RecipientType.Head))
                 .ToListAsync(cancellationToken);
 

@@ -817,6 +817,22 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     }
                     else if (transaction.RecipientType == RecipientType.Head && transaction.RecipientId.HasValue)
                     {
+                        if (_salesPortalClient != null)
+                        {
+                            var head = await _salesPortalClient.GetHeadByIdAsync(transaction.RecipientId.Value, ct);
+                            if (head != null)
+                            {
+                                if (head.Wallet <= 0)
+                                {
+                                    throw new InvalidOperationException("Cannot withdraw negative balance or zero balance.");
+                                }
+                                if (transaction.Amount > head.Wallet)
+                                {
+                                    throw new InvalidOperationException($"Withdrawal amount cannot exceed available balance ({head.Wallet:N3} BHD).");
+                                }
+                            }
+                        }
+
                         var outbox = new OutboxMessage
                         {
                             MessageType = "DebitHeadWallet",

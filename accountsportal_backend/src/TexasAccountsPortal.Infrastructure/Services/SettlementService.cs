@@ -723,7 +723,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                     long? sourceBankId = null;
                     long? sourceAccountId = null;
-                    string? sourceType = null;
+                    string? sourceType = "wallet";
 
                     if (!string.IsNullOrEmpty(request.SourceId))
                     {
@@ -1197,6 +1197,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         private static SalesReturnResponse MapToSalesResponse(SalesReturn r, string? creatorName, string? recipientName = null)
         {
+            var effectiveSourceType = !r.SourceBankId.HasValue && !r.SourceAccountId.HasValue
+                ? "wallet"
+                : r.SourceType;
+
             return new SalesReturnResponse(
                 r.Id,
                 r.DocumentNumber,
@@ -1220,7 +1224,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 r.CreatedAt,
                 r.UpdatedAt,
                 r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null,
-                recipientName
+                recipientName,
+                effectiveSourceType,
+                r.SourceBankId,
+                r.SourceAccountId
             );
         }
     }

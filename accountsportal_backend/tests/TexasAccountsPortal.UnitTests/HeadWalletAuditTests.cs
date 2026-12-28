@@ -702,5 +702,100 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(98.410m, ledger.Items[0].Credit);
             Assert.DoesNotContain(ledger.Items, e => e.Type == "adjustment");
         }
+
+        [Fact]
+        public async Task GetHeadLedgerAsync_ExcludesPendingAndRejectedWithdrawals_AndAvoidsJournalIdCollision()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"HeadWithdrawalLedgerDb_{Guid.NewGuid()}")
+                .Options;
+            var factory = new InMemoryDbFactory(dbOptions);
+            var t0 = new DateTime(2026, 12, 28, 12, 0, 0, DateTimeKind.Utc);
+
+            await using (var db = new AccountsDbContext(dbOptions))
+            {
+                // Journal #1: direct credit 100 BHD to customer head #501
+                var journal = new Journal
+                {
+                    Id = 1L,
+                    JournalNumber = "JRN-COLLIDE-1",
+                    TransferReference = Journal.BuildTransferReference("JRN-COLLIDE-1", Journal.EntryModeTransfer),
+                    DebitPartyType = "bank",
+                    DebitPartyId = 1,
+                    CreditPartyType = "head",
+                    CreditPartyId = 501,
+                    Amount = 100.000m,
+                    Status = FinancialTransactionStatus.Approved,
+                    Note = "Credit top-up",
+                    CreatedBy = 1,
+                    ApprovedBy = 1,
+                    ApprovedAt = t0.AddMinutes(-10),
+                    CreatedAt = t0.AddMinutes(-10)
+                };
+                db.Journals.Add(journal);
+
+                // Approved Head Withdrawal #1 (same numeric Id=1 as Journal #1) for 40 BHD
+                var approvedWd = FinancialTransaction.Create(
+                    FinancialTransactionType.Outgoing, 40.000m, PaymentMethod.Bank, 1,
+                    sourceBankId: 1,
+                    referenceType: null,
+                    description: "Withdrawal from Customer balance for HEAD 501",
+                    recipientType: RecipientType.Head,
+                    recipientId: 501,
+                    initialStatus: FinancialTransactionStatus.Pending);
+                typeof(FinancialTransaction).GetProperty(nameof(FinancialTransaction.Id))!.SetValue(approvedWd, 1L);
+                approvedWd.Approve(1);
+
+                // Pending Head Withdrawal #2 for 25 BHD (must NOT appear in ledger)
+                var pendingWd = FinancialTransaction.Create(
+                    FinancialTransactionType.Outgoing, 25.000m, PaymentMethod.Cash, 2,
+                    sourceAccountId: 1,
+                    referenceType: null,
+                    description: "Pending Withdrawal from Customer balance for HEAD 501",
+                    recipientType: RecipientType.Head,
+                    recipientId: 501,
+                    initialStatus: FinancialTransactionStatus.Pending);
+                typeof(FinancialTransaction).GetProperty(nameof(FinancialTransaction.Id))!.SetValue(pendingWd, 2L);
+
+                // Rejected Head Withdrawal #3 for 15 BHD (must NOT appear in ledger)
+                var rejectedWd = FinancialTransaction.Create(
+                    FinancialTransactionType.Outgoing, 15.000m, PaymentMethod.Cash, 2,
+                    sourceAccountId: 1,
+                    referenceType: null,
+                    description: "Rejected Withdrawal from Customer balance for HEAD 501",
+                    recipientType: RecipientType.Head,
+                    recipientId: 501,
+                    initialStatus: FinancialTransactionStatus.Pending);
+                typeof(FinancialTransaction).GetProperty(nameof(FinancialTransaction.Id))!.SetValue(rejectedWd, 3L);
+                rejectedWd.Reject(1, "Insufficient drawer");
+
+                db.Transactions.AddRange(approvedWd, pendingWd, rejectedWd);
+                await db.SaveChangesAsync();
+            }
+
+            var details = new Dictionary<long, HeadDetailResponse>
+            {
+                [501] = new(501, "HEAD", "501", "h501@texas.com", "33000501", "Bahraini", "customer", "active", 60.000m, null, t0.AddDays(-1))
+            };
+            var ledgers = new Dictionary<long, List<HeadLedgerEntryResponse>>
+            {
+                [501] = new()
+            };
+
+            var service = new SalesEntriesService(
+                factory,
+                new FakeAuditSalesPortalClient(new List<HeadSummaryResponse>(), details, ledgers),
+                null!,
+                null!,
+                null!);
+
+            var ledger = await service.GetHeadLedgerAsync(501, null, 1, 50);
+
+            Assert.Contains(ledger.Items, e => e.Type == "journal_transfer" && e.Credit == 100.000m);
+            Assert.Contains(ledger.Items, e => e.Type == "outgoing" && e.Debit == 40.000m);
+            Assert.DoesNotContain(ledger.Items, e => e.Debit == 25.000m || e.Debit == 15.000m);
+            Assert.DoesNotContain(ledger.Items, e => e.Type == "adjustment");
+            Assert.Equal(60.000m, ledger.Items.Sum(e => e.Credit - e.Debit));
+        }
     }
 }

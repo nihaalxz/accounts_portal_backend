@@ -36,7 +36,10 @@ namespace TexasAccountsPortal.Contracts.SalesReturns
         DateTime CreatedAt,
         DateTime UpdatedAt,
         string? RowVersion,
-        string? RecipientName = null
+        string? RecipientName = null,
+        string? SourceType = null,
+        long? SourceBankId = null,
+        long? SourceAccountId = null
     );
 
     public record RejectSalesReturnRequest(string? Reason);

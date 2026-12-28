@@ -480,12 +480,16 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
-            // 2. Fetch transactions for this headId/recipientId matching recipient type
+            // 2. Fetch approved transactions for this headId/recipientId matching recipient type
             var targetRecipientType = isAgent ? RecipientType.Agent : RecipientType.Head;
             var txns = await dbContext.Transactions
                 .AsNoTracking()
-                .Where(t => t.RecipientId == headId && (t.RecipientType == targetRecipientType || (!isAgent && t.RecipientType == null)))
+                .Where(t => t.Status == FinancialTransactionStatus.Approved &&
+                            t.RecipientId == headId &&
+                            (t.RecipientType == targetRecipientType || (!isAgent && t.RecipientType == null)))
                 .ToListAsync(ct);
+
+            var addedTransactionIds = new HashSet<long>();
 
             // Fetch local accounts receipts for this client
             var localReceipts = await dbContext.AccountsReceipts
@@ -568,7 +572,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         continue;
                 }
 
-                if (!combinedEntries.Any(e => e.Id == t.Id))
+                if (addedTransactionIds.Add(t.Id))
                 {
                     decimal debit = 0;
                     decimal credit = 0;
