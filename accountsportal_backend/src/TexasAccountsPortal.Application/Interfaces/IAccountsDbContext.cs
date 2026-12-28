@@ -52,6 +52,12 @@ namespace TexasAccountsPortal.Application.Interfaces
         IQueryable<OutstandingPayableProfile> OutstandingPayableProfiles { get; }
         IQueryable<OutstandingPayableAdjustment> OutstandingPayableAdjustments { get; }
 
+        // Deal Cancellation Requests (Flight, Hotel, Holiday, VFS, Transport, Other)
+        IQueryable<DealCancellationRequest> DealCancellationRequests { get; }
+
+        // Supplier Payment Cancellation Requests (Approved Wallet/Credit application payments)
+        IQueryable<SupplierPaymentCancellationRequest> SupplierPaymentCancellationRequests { get; }
+
         void Add<T>(T entity) where T : class;
         void Remove<T>(T entity) where T : class;
         ValueTask<T?> FindAsync<T>(object[] keyValues, CancellationToken cancellationToken) where T : class;

@@ -470,25 +470,7 @@ namespace TexasAccountsPortal.Api.Controllers
         }
 
         private static System.Collections.Generic.HashSet<string> BuildCandidateRefSet(string? serviceType, string externalReference)
-        {
-            var set = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase) { externalReference };
-
-            var digits = System.Text.RegularExpressions.Regex.Match(externalReference, @"\d+").Value;
-            if (!string.IsNullOrEmpty(digits))
-            {
-                set.Add(digits);
-                var st = (serviceType ?? "").Trim().ToLowerInvariant();
-                if (string.IsNullOrEmpty(st) || st.Contains("flight")) set.Add("FLI-" + digits);
-                if (string.IsNullOrEmpty(st) || st.Contains("hotel")) set.Add("HOT-" + digits);
-                if (string.IsNullOrEmpty(st) || st.Contains("visa")) set.Add("VISA-" + digits);
-                if (string.IsNullOrEmpty(st) || st.Contains("vfs")) set.Add("VFS-" + digits);
-                if (string.IsNullOrEmpty(st) || st.Contains("holiday") || st.Contains("pkg")) { set.Add("HOL-" + digits); set.Add("PKG-" + digits); }
-                if (string.IsNullOrEmpty(st) || st.Contains("transport")) set.Add("TRN-" + digits);
-                if (string.IsNullOrEmpty(st) || st.Contains("other")) set.Add("OTH-" + digits);
-            }
-
-            return set;
-        }
+            => TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.BuildBookingCandidateRefs(serviceType, externalReference);
 
         private async Task<System.Collections.Generic.HashSet<string>> ResolveRefSetAsync(string? serviceType, string externalReference)
         {
@@ -560,7 +542,8 @@ namespace TexasAccountsPortal.Api.Controllers
 
             var existingPayments = await _dbContext.SupplierPayments
                 .Where(p => p.ExternalReference == request.ExternalReference &&
-                            p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected)
+                            p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
+                            p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Cancelled)
                 .ToListAsync();
 
             if (request.Payments != null)

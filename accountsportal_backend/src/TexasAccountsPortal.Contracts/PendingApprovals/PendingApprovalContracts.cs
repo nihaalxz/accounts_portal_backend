@@ -29,6 +29,8 @@ namespace TexasAccountsPortal.Contracts.PendingApprovals
         int SalesReturns,
         int SupplierSettlements,
         int SalaryPayouts,
-        int Total
+        int DealCancellations,
+        int Total,
+        int SupplierPaymentCancellations = 0
     );
 }

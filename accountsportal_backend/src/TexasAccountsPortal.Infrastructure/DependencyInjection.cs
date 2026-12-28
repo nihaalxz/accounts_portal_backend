@@ -170,6 +170,8 @@ namespace TexasAccountsPortal.Infrastructure
                 client.Timeout = TimeSpan.FromSeconds(10);
             });
             services.AddScoped<ISalesEntriesService, SalesEntriesService>();
+            services.AddScoped<IDealCancellationService, DealCancellationService>();
+            services.AddScoped<ISupplierPaymentCancellationService, SupplierPaymentCancellationService>();
             services.AddScoped<IVisaMasterService, VisaMasterService>();
             services.AddScoped<IOutstandingPayablesService, OutstandingPayablesService>();
             services.AddScoped<IPayrollService, PayrollService>();

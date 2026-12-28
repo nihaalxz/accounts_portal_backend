@@ -1682,7 +1682,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 p.ServiceType,
                 p.DocumentNumber,
                 p.IsWalkIn,
-                p.SupplierName
+                p.SupplierName,
+                p.CancelledByUserId,
+                p.CancelledAt,
+                p.CancellationReason
             )).ToList();
 
             var srRecipientNames = new Dictionary<(RecipientType, long), string>();

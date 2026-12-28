@@ -39,7 +39,8 @@ namespace TexasAccountsPortal.Domain.Enums
     {
         Pending,
         Approved,
-        Rejected
+        Rejected,
+        Cancelled
     }
 
     public enum TransactionReferenceType

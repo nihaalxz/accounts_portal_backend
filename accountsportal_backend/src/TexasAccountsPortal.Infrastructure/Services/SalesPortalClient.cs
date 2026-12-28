@@ -740,6 +740,83 @@ namespace TexasAccountsPortal.Infrastructure.Services
             response.EnsureSuccessStatusCode();
         }
 
+        public async Task<TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult> ExecuteDealCancelAsync(
+            string serviceType,
+            long id,
+            long processedByUserId,
+            string? reason,
+            decimal additionalDeduction = 0m,
+            CancellationToken cancellationToken = default)
+        {
+            var payload = new
+            {
+                processedByUserId,
+                reason,
+                additionalDeduction
+            };
+
+            var response = await _httpClient.PostAsJsonAsync(
+                $"api/internal/operations/bookings/{Uri.EscapeDataString(serviceType)}/{id}/deal-cancel",
+                payload,
+                cancellationToken);
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                var errMsg = ExtractErrorMessage(body) ?? $"Sales Portal returned {(int)response.StatusCode}";
+                return new TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult(
+                    Success: false,
+                    StatusCode: (int)response.StatusCode,
+                    ServiceType: serviceType,
+                    EntityId: id,
+                    DocumentNumber: null,
+                    ProcessingStatus: string.Empty,
+                    OperationClosed: false,
+                    RecreditedAmount: 0m,
+                    RecipientType: null,
+                    RecipientId: null,
+                    ApprovedSupplierCost: 0m,
+                    AdditionalDeduction: additionalDeduction,
+                    Message: errMsg);
+            }
+
+            try
+            {
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<InternalDealCancelResponse>(body, JsonOptions);
+                if (parsed != null)
+                {
+                    return new TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult(
+                        Success: parsed.Success,
+                        StatusCode: (int)response.StatusCode,
+                        ServiceType: parsed.ServiceType ?? serviceType,
+                        EntityId: parsed.Id > 0 ? parsed.Id : id,
+                        DocumentNumber: parsed.DocumentNumber,
+                        ProcessingStatus: parsed.ProcessingStatus ?? "Deal Cancelled",
+                        OperationClosed: parsed.OperationClosed,
+                        RecreditedAmount: parsed.RecreditedAmount,
+                        RecipientType: parsed.RecipientType,
+                        RecipientId: parsed.RecipientId,
+                        ApprovedSupplierCost: parsed.ApprovedSupplierCost,
+                        AdditionalDeduction: parsed.AdditionalDeduction);
+                }
+            }
+            catch { }
+
+            return new TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult(
+                Success: true,
+                StatusCode: (int)response.StatusCode,
+                ServiceType: serviceType,
+                EntityId: id,
+                DocumentNumber: null,
+                ProcessingStatus: "Deal Cancelled",
+                OperationClosed: true,
+                RecreditedAmount: 0m,
+                RecipientType: null,
+                RecipientId: null,
+                ApprovedSupplierCost: 0m,
+                AdditionalDeduction: additionalDeduction);
+        }
+
         public async Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
         {
             using var content = new MultipartFormDataContent();
@@ -975,6 +1052,47 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return result;
         }
 
+        public async Task NotifySupplierPaymentCancelledAsync(
+            long paymentId,
+            string? serviceType,
+            string? externalReference,
+            string? reason = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (paymentId <= 0) return;
+
+            try
+            {
+                var payload = new
+                {
+                    serviceType,
+                    externalReference,
+                    reason
+                };
+                var response = await _httpClient.PostAsJsonAsync(
+                    $"api/internal/operations/supplier-payment-cancelled/{paymentId}",
+                    payload,
+                    cancellationToken);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning(
+                        "Sales Portal returned HTTP {StatusCode} notifying cancelled supplier payment {PaymentId} ({Type} {Ref}).",
+                        (int)response.StatusCode, paymentId, serviceType, externalReference);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Failed to notify Sales Portal of cancelled supplier payment {PaymentId} ({Type} {Ref}).",
+                    paymentId, serviceType, externalReference);
+            }
+        }
+
         public async Task NotifySupplierPaymentApprovedAsync(string? serviceType, string? externalReference, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(serviceType) || string.IsNullOrWhiteSpace(externalReference)) return;
@@ -1150,6 +1268,18 @@ namespace TexasAccountsPortal.Infrastructure.Services
         }
 
         public record BatchDocNoDto(string ServiceType, string ExternalReference, string DocumentNumber);
+        private sealed record InternalDealCancelResponse(
+            bool Success,
+            string? ServiceType,
+            long Id,
+            string? DocumentNumber,
+            string? ProcessingStatus,
+            bool OperationClosed,
+            decimal RecreditedAmount,
+            decimal ApprovedSupplierCost,
+            decimal AdditionalDeduction,
+            string? RecipientType,
+            long? RecipientId);
     }
 }
 

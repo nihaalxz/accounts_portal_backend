@@ -931,7 +931,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ServiceType: s.ServiceType,
                 DocumentNumber: s.DocumentNumber,
                 IsWalkIn: s.IsWalkIn,
-                SupplierName: s.SupplierName
+                SupplierName: s.SupplierName,
+                CancelledByUserId: s.CancelledByUserId,
+                CancelledAt: s.CancelledAt,
+                CancellationReason: s.CancellationReason
             );
         }
 

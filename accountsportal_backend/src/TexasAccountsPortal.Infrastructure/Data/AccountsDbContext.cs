@@ -56,6 +56,12 @@ namespace TexasAccountsPortal.Infrastructure.Data
         public DbSet<OutstandingPayableProfile> OutstandingPayableProfiles => Set<OutstandingPayableProfile>();
         public DbSet<OutstandingPayableAdjustment> OutstandingPayableAdjustments => Set<OutstandingPayableAdjustment>();
 
+        // Deal Cancellation Requests
+        public DbSet<DealCancellationRequest> DealCancellationRequests => Set<DealCancellationRequest>();
+
+        // Supplier Payment Cancellation Requests
+        public DbSet<SupplierPaymentCancellationRequest> SupplierPaymentCancellationRequests => Set<SupplierPaymentCancellationRequest>();
+
         // Explicit IAccountsDbContext implementations to satisfy signature matching
         IQueryable<AccountsUser> IAccountsDbContext.Users => Users;
         IQueryable<Bank> IAccountsDbContext.Banks => Banks;
@@ -100,6 +106,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
         // Outstanding Payables explicit interface implementations
         IQueryable<OutstandingPayableProfile> IAccountsDbContext.OutstandingPayableProfiles => OutstandingPayableProfiles;
         IQueryable<OutstandingPayableAdjustment> IAccountsDbContext.OutstandingPayableAdjustments => OutstandingPayableAdjustments;
+        IQueryable<DealCancellationRequest> IAccountsDbContext.DealCancellationRequests => DealCancellationRequests;
+        IQueryable<SupplierPaymentCancellationRequest> IAccountsDbContext.SupplierPaymentCancellationRequests => SupplierPaymentCancellationRequests;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

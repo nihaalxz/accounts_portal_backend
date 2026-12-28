@@ -58,6 +58,57 @@ namespace TexasAccountsPortal.Contracts.SupplierPayments
         string? ServiceType = null,
         string? DocumentNumber = null,
         bool IsWalkIn = false,
-        string? SupplierName = null
+        string? SupplierName = null,
+        long? CancelledByUserId = null,
+        DateTime? CancelledAt = null,
+        string? CancellationReason = null
+    );
+
+    public record CreateSupplierPaymentCancellationRequest(
+        long SupplierPaymentId,
+        string? Reason = null,
+        bool DirectApprove = false
+    );
+
+    public record ReviewSupplierPaymentCancellationRequest(
+        string? ReviewNote = null
+    );
+
+    public record SupplierPaymentCancellationResponse(
+        long Id,
+        string DocumentNumber,
+        long SupplierPaymentId,
+        string? SupplierPaymentDocumentNumber,
+        long SupplierId,
+        string SupplierName,
+        string ServiceType,
+        string ExternalReference,
+        string? BookingDocumentNumber,
+        decimal Amount,
+        string PaymentMethod,
+        string? Reason,
+        string Status,
+        long RequestedByUserId,
+        string RequestedByName,
+        DateTime RequestedAt,
+        long? ReviewedByUserId,
+        string? ReviewedByName,
+        DateTime? ReviewedAt,
+        string? ReviewNote
+    );
+
+    public record SupplierPaymentCancellationSummaryCounts(
+        int PendingCount,
+        decimal PendingTotalAmount,
+        int ApprovedCount,
+        int RejectedCount
+    );
+
+    public record SupplierPaymentCancellationListResponse(
+        System.Collections.Generic.List<SupplierPaymentCancellationResponse> Items,
+        int TotalCount,
+        int Page,
+        int PageSize,
+        SupplierPaymentCancellationSummaryCounts Summary
     );
 }

@@ -70,6 +70,14 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task UpdateBookingProcessingStatusAsync(string serviceType, long id, string status, string? targetProcessingStatus, CancellationToken cancellationToken = default)
             => UpdateBookingProcessingStatusAsync(serviceType, id, status, cancellationToken);
         Task UpdateBookingOperationClosedAsync(string serviceType, long id, bool operationClosed, CancellationToken cancellationToken = default);
+        Task<TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult> ExecuteDealCancelAsync(
+            string serviceType,
+            long id,
+            long processedByUserId,
+            string? reason,
+            decimal additionalDeduction = 0m,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new TexasAccountsPortal.Contracts.DealCancellations.DealCancelExecutionResult(false, 501, serviceType, id, null, string.Empty, false, 0m, null, null, 0m, additionalDeduction, "Not implemented"));
         Task<string?> UploadVisaDocumentAsync(long id, System.IO.Stream fileStream, string fileName, string contentType, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>(null);
         Task<OperatorCompleteVisaWorkResult> CompleteOperatorVisaWorkAsync(long id, long processedBy, CancellationToken cancellationToken = default)
@@ -102,6 +110,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<TexasAccountsPortal.Contracts.Disputes.DisputeResponse?> SubmitDisputeDecisionAsync(long id, TexasAccountsPortal.Contracts.Disputes.DisputeDecisionRequest request, string resolvedBy, CancellationToken ct);
         Task<System.Collections.Generic.Dictionary<string, string>> GetBatchDocumentNumbersAsync(System.Collections.Generic.List<(string ServiceType, string ExternalReference)> items, CancellationToken ct = default);
         Task NotifySupplierPaymentApprovedAsync(string? serviceType, string? externalReference, CancellationToken cancellationToken = default);
+        Task NotifySupplierPaymentCancelledAsync(long paymentId, string? serviceType, string? externalReference, string? reason = null, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
         Task UpdateSalesUserTargetsAsync(long userId, decimal monthlyTarget, decimal profitTarget, CancellationToken cancellationToken = default);
         Task<PagedResponse<QuotationSummaryResponse>> GetQuotationsAsync(int page, int pageSize, string? search, string? clientType, long? salesmanId, DateTime? startDate, DateTime? endDate, string? status, CancellationToken ct);
         Task<QuotationDetailResponse?> GetQuotationByIdAsync(string idOrDoc, CancellationToken ct);

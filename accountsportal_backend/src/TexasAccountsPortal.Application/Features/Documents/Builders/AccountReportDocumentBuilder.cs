@@ -1119,6 +1119,15 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 var refTypeLower = t.ReferenceType.HasValue ? t.ReferenceType.Value.ToString().ToLowerInvariant() : "";
                 var descLower = (t.Description ?? "").ToLowerInvariant();
 
+                // 0. Cancelled Supplier Payment Reversal (recredit back to supplier wallet)
+                if (t.TransactionType == FinancialTransactionType.Incoming &&
+                    t.PaymentMethod == PaymentMethod.Wallet &&
+                    (t.OriginalTransactionId.HasValue || descLower.Contains("supplier payment cancelled")))
+                {
+                    string cancelDesc = !string.IsNullOrWhiteSpace(t.Description) ? t.Description : "Supplier Payment Cancelled";
+                    return ("PAYMENT CANCELLED", cancelDesc, t.Amount, 0m, false);
+                }
+
                 // 1. Purchase Returns: Always classify by TransactionType == PurchaseReturn (never by description keywords)
                 if (t.TransactionType == FinancialTransactionType.PurchaseReturn)
                 {

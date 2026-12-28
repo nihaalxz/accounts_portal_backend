@@ -506,6 +506,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         ? $"{displayDescription} ({t.Amount:N3} BHD via {paymentMethodStr})"
                         : $"Wallet transfer of {t.Amount:N3} BHD via {paymentMethodStr}.";
                 }
+                else if (t.TransactionType == FinancialTransactionType.Incoming &&
+                         t.SupplierId.HasValue &&
+                         t.PaymentMethod == PaymentMethod.Wallet &&
+                         (t.OriginalTransactionId.HasValue ||
+                          (!string.IsNullOrWhiteSpace(t.Description) && t.Description.Contains("Supplier Payment Cancelled", StringComparison.OrdinalIgnoreCase))))
+                {
+                    narrative = $"Recredited {t.Amount:N3} BHD to {fromName} Wallet ({displayDescription}).";
+                }
                 else
                 {
                     narrative = t.TransactionType switch

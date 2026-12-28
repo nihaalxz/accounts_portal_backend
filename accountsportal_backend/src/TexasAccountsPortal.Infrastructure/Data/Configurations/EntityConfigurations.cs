@@ -312,6 +312,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.Property(s => s.ServiceType).HasMaxLength(255);
             builder.Property(s => s.Description).HasMaxLength(500);
             builder.Property(s => s.RejectionReason).HasMaxLength(500);
+            builder.Property(s => s.CancellationReason).HasMaxLength(500);
             builder.Property(s => s.CorrelationId).HasMaxLength(255);
             builder.Property(s => s.SalesFeeRowKey).HasMaxLength(36);
             builder.HasIndex(s => s.SalesFeeRowKey).IsUnique().HasDatabaseName("uq_supplier_payments_row_key");
@@ -424,6 +425,61 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             
             builder.HasIndex(p => new { p.EntityType, p.Status });
             builder.HasIndex(p => new { p.Status, p.SubmittedAt });
+        }
+    }
+
+    public class DealCancellationRequestConfiguration : IEntityTypeConfiguration<DealCancellationRequest>
+    {
+        public void Configure(EntityTypeBuilder<DealCancellationRequest> builder)
+        {
+            builder.ToTable("deal_cancellation_requests");
+            builder.HasKey(d => d.Id);
+            builder.Property(d => d.ServiceType).IsRequired().HasMaxLength(50);
+            builder.Property(d => d.DocumentNumber).HasMaxLength(100);
+            builder.Property(d => d.ClientType).IsRequired().HasMaxLength(30);
+            builder.Property(d => d.RecipientName).IsRequired().HasMaxLength(255);
+            builder.Property(d => d.SalesmanName).HasMaxLength(255);
+            builder.Property(d => d.PayableAmount).HasColumnType("decimal(19,3)");
+            builder.Property(d => d.ApprovedSupplierCost).HasColumnType("decimal(19,3)");
+            builder.Property(d => d.AdditionalDeduction).HasColumnType("decimal(19,3)");
+            builder.Property(d => d.RecreditAmount).HasColumnType("decimal(19,3)");
+            builder.Property(d => d.Reason).HasMaxLength(1000);
+            builder.Property(d => d.Status).IsRequired().HasMaxLength(30);
+            builder.Property(d => d.RequestedByName).IsRequired().HasMaxLength(255);
+            builder.Property(d => d.ReviewedByName).HasMaxLength(255);
+            builder.Property(d => d.ReviewNote).HasMaxLength(1000);
+            builder.Property(d => d.RowVersion).IsRowVersion().IsConcurrencyToken();
+
+            builder.HasIndex(d => new { d.Status, d.RequestedAt });
+            builder.HasIndex(d => new { d.ServiceType, d.EntityId });
+        }
+    }
+
+    public class SupplierPaymentCancellationRequestConfiguration : IEntityTypeConfiguration<SupplierPaymentCancellationRequest>
+    {
+        public void Configure(EntityTypeBuilder<SupplierPaymentCancellationRequest> builder)
+        {
+            builder.ToTable("supplier_payment_cancellation_requests");
+            builder.HasKey(c => c.Id);
+            builder.Property(c => c.DocumentNumber).IsRequired().HasMaxLength(40);
+            builder.HasIndex(c => c.DocumentNumber).IsUnique();
+            builder.Property(c => c.SupplierPaymentDocumentNumber).HasMaxLength(40);
+            builder.Property(c => c.SupplierName).IsRequired().HasMaxLength(255);
+            builder.Property(c => c.ServiceType).IsRequired().HasMaxLength(60);
+            builder.Property(c => c.ExternalReference).IsRequired().HasMaxLength(255);
+            builder.Property(c => c.BookingDocumentNumber).HasMaxLength(100);
+            builder.Property(c => c.Amount).HasColumnType("decimal(19,3)");
+            builder.Property(c => c.PaymentMethod).IsRequired().HasMaxLength(50);
+            builder.Property(c => c.Reason).HasMaxLength(1000);
+            builder.Property(c => c.Status).IsRequired().HasMaxLength(30);
+            builder.Property(c => c.RequestedByName).IsRequired().HasMaxLength(255);
+            builder.Property(c => c.ReviewedByName).HasMaxLength(255);
+            builder.Property(c => c.ReviewNote).HasMaxLength(1000);
+            builder.Property(c => c.RowVersion).IsRowVersion().IsConcurrencyToken();
+
+            builder.HasIndex(c => new { c.Status, c.RequestedAt });
+            builder.HasIndex(c => new { c.SupplierPaymentId, c.Status });
+            builder.HasIndex(c => new { c.ServiceType, c.ExternalReference });
         }
     }
 

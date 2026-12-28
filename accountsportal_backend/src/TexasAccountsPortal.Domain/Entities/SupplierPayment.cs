@@ -28,6 +28,9 @@ namespace TexasAccountsPortal.Domain.Entities
         public long? RejectedByUserId { get; private set; }
         public DateTime? RejectedAt { get; private set; }
         public string? RejectionReason { get; private set; }
+        public long? CancelledByUserId { get; private set; }
+        public DateTime? CancelledAt { get; private set; }
+        public string? CancellationReason { get; private set; }
         public string? CorrelationId { get; private set; }
         public string? SalesFeeRowKey { get; set; }
         public bool NeedsManualReconciliation { get; set; } = false;
@@ -106,6 +109,18 @@ namespace TexasAccountsPortal.Domain.Entities
             RejectedByUserId = rejectedByUserId;
             RejectedAt = DateTime.UtcNow;
             RejectionReason = reason;
+            UpdatedAt = DateTime.UtcNow;
+        }
+
+        public void Cancel(long cancelledByUserId, string? reason)
+        {
+            if (Status != FinancialTransactionStatus.Approved)
+                throw new InvalidOperationException("Only approved supplier payments can be cancelled");
+
+            Status = FinancialTransactionStatus.Cancelled;
+            CancelledByUserId = cancelledByUserId;
+            CancelledAt = DateTime.UtcNow;
+            CancellationReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
             UpdatedAt = DateTime.UtcNow;
         }
 

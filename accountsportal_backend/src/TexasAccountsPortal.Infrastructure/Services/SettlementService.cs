@@ -402,7 +402,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ServiceType: payment.ServiceType,
                 DocumentNumber: payment.DocumentNumber,
                 IsWalkIn: payment.IsWalkIn,
-                SupplierName: supplierName
+                SupplierName: supplierName,
+                CancelledByUserId: payment.CancelledByUserId,
+                CancelledAt: payment.CancelledAt,
+                CancellationReason: payment.CancellationReason
             );
         }
 
@@ -1058,7 +1061,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 ServiceType: s.ServiceType,
                 DocumentNumber: s.DocumentNumber,
                 IsWalkIn: s.IsWalkIn,
-                SupplierName: s.SupplierName
+                SupplierName: s.SupplierName,
+                CancelledByUserId: s.CancelledByUserId,
+                CancelledAt: s.CancelledAt,
+                CancellationReason: s.CancellationReason
             );
         }
 
