@@ -271,6 +271,48 @@ namespace TexasAccountsPortal.UnitTests
             Assert.NotEqual("BASHEER", res.CreatedByName);
         }
 
+        [Fact]
+        public async Task MapToResponseAsync_DirectBankVisaGovtFeePayment_FormatsRichBankStatementDescription()
+        {
+            var options = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+                .Options;
+
+            using var dbContext = new AccountsDbContext(options);
+
+            var bank = new Bank { BankName = "devbank", AccountNumber = "7412896352", CreatedBy = 1 };
+            dbContext.Banks.Add(bank);
+            await dbContext.SaveChangesAsync();
+
+            var tx = FinancialTransaction.Create(
+                FinancialTransactionType.Outgoing,
+                5.000m,
+                PaymentMethod.BankTransfer,
+                createdBy: 1,
+                sourceBankId: bank.Id,
+                referenceType: TransactionReferenceType.Visa,
+                referenceId: "51",
+                description: "INITIAL PAYMENT",
+                supplierId: null,
+                supplierName: "Direct Bank - devbank",
+                initialStatus: FinancialTransactionStatus.Approved
+            );
+
+            var fakeClient = new FakeSalesPortalClient();
+            var resolver = new TransactionReferenceResolver(fakeClient);
+            var mapper = new TransactionPresentationMapper(dbContext, fakeClient, null, resolver);
+
+            var res = await mapper.MapToResponseAsync(tx);
+
+            Assert.Equal(
+                "Govt fee paid for Visa TXSVISA404422 | Head: BILAL GENERAL | Applicant: Mr. Mizba Mohammed | Country: Bahrain | Package: 14 - DAYS VISIT VISA SINGLE ENTRY",
+                res.DisplayDescription);
+            Assert.Equal(
+                "Govt fee paid for Visa TXSVISA404422 | Head: BILAL GENERAL | Applicant: Mr. Mizba Mohammed | Country: Bahrain | Package: 14 - DAYS VISIT VISA SINGLE ENTRY (5.000 BHD via Bank Transfer from devbank)",
+                res.DisplayNarrative);
+            Assert.DoesNotContain("Direct Bank - devbank", res.DisplayNarrative);
+        }
+
         private sealed class FakeOperationalPortalClient : IOperationalPortalClient
         {
             private readonly IEnumerable<OperationalUserResponse> _users;

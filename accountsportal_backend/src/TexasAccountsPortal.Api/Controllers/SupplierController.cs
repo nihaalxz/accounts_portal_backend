@@ -25,10 +25,15 @@ namespace TexasAccountsPortal.Api.Controllers
 
         [HttpGet]
         [AllowAnonymous]
-        public async Task<ActionResult<IEnumerable<SupplierResponse>>> GetSuppliers()
+        public async Task<ActionResult<IEnumerable<SupplierResponse>>> GetSuppliers([FromQuery] bool activeOnly = false)
         {
-            var suppliers = await _dbContext.Suppliers
-                .AsNoTracking()
+            var query = _dbContext.Suppliers.AsNoTracking();
+            if (activeOnly)
+            {
+                query = query.Where(s => s.IsActive && s.IsVerified);
+            }
+
+            var suppliers = await query
                 .OrderBy(s => s.Name)
                 .Select(s => new SupplierResponse(
                     s.Id,
@@ -36,6 +41,7 @@ namespace TexasAccountsPortal.Api.Controllers
                     s.Code,
                     s.Wallet,
                     s.IsVerified,
+                    s.IsActive,
                     s.Categories,
                     s.CreatedAt
                 ))
@@ -89,7 +95,8 @@ namespace TexasAccountsPortal.Api.Controllers
                 Name = request.Name,
                 Code = request.Code,
                 Categories = request.Categories ?? new List<string>(),
-                IsVerified = true
+                IsVerified = true,
+                IsActive = true
             };
 
             if (request.Wallet != 0m)
@@ -118,6 +125,7 @@ namespace TexasAccountsPortal.Api.Controllers
                 supplier.Code,
                 supplier.Wallet,
                 supplier.IsVerified,
+                supplier.IsActive,
                 supplier.Categories,
                 supplier.CreatedAt
             ));
@@ -159,6 +167,42 @@ namespace TexasAccountsPortal.Api.Controllers
             await _dbContext.SaveChangesAsync(default);
 
             return NoContent();
+        }
+
+        [HttpPost("{id}/toggle-status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ToggleStatus(long id)
+        {
+            var supplier = await _dbContext.FindAsync<Supplier>(new object[] { id }, default);
+            if (supplier == null)
+            {
+                return NotFound(new { Message = "Supplier not found." });
+            }
+
+            var oldState = System.Text.Json.JsonSerializer.Serialize(supplier);
+
+            supplier.IsActive = !supplier.IsActive;
+            supplier.UpdatedAt = DateTime.UtcNow;
+
+            var audit = new AuditLog
+            {
+                ActorUserId = GetCurrentUserId(),
+                Action = "Supplier Status Toggled",
+                EntityType = "Supplier",
+                EntityId = supplier.Id.ToString(),
+                OldState = oldState,
+                NewState = System.Text.Json.JsonSerializer.Serialize(supplier),
+                CorrelationId = Guid.NewGuid().ToString()
+            };
+            _dbContext.Add(audit);
+
+            await _dbContext.SaveChangesAsync(default);
+
+            return Ok(new
+            {
+                Message = $"Supplier '{supplier.Name}' is now {(supplier.IsActive ? "active" : "inactive")}.",
+                IsActive = supplier.IsActive
+            });
         }
     }
 }

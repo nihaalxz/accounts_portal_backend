@@ -9,6 +9,8 @@ namespace TexasAccountsPortal.Application.Interfaces
     public interface IAccountsDbContext
     {
         IQueryable<AccountsUser> Users { get; }
+        IQueryable<OtherStaff> OtherStaffs { get; }
+        IQueryable<HeadDiscount> HeadDiscounts { get; }
         IQueryable<Bank> Banks { get; }
         IQueryable<Account> Accounts { get; }
         IQueryable<FinancialTransaction> Transactions { get; }

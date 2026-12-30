@@ -478,6 +478,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId.Value }, ct);
                         if (supplier == null)
                             throw new KeyNotFoundException("Supplier not found.");
+                        if (!supplier.IsActive)
+                            throw new InvalidOperationException($"Supplier '{supplier.Name}' is inactive and cannot accept new payments.");
 
                         resolvedSupplierName ??= supplier.Name;
                     }

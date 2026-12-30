@@ -18,6 +18,15 @@ namespace TexasAccountsPortal.Infrastructure.Services
         public static readonly ConcurrentDictionary<long, string> ExternalUsersCache = new();
         public static readonly ConcurrentDictionary<long, string> ExternalOpsUsersCache = new();
         public static readonly ConcurrentDictionary<long, string> ExternalHeadsCache = new();
+        private static readonly ConcurrentDictionary<long, (DateTime FetchedAtUtc, VisaGovtFeeMetadata Metadata)> ExternalVisaDetailsCache = new();
+        private static readonly TimeSpan VisaCacheTtl = TimeSpan.FromMinutes(5);
+
+        private sealed record VisaGovtFeeMetadata(
+            string? DocumentNumber,
+            string? HeadName,
+            string? ApplicantNames,
+            string? CountryName,
+            string? PackageName);
 
         private readonly IAccountsDbContext _dbContext;
         private readonly ISalesPortalClient? _salesPortalClient;
@@ -307,6 +316,87 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 catch { }
             }
 
+            // 1d. Batch resolve rich Visa metadata (doc no, head, applicant, country, package) for outgoing Visa govt fee transactions
+            var visaMetaById = new Dictionary<long, VisaGovtFeeMetadata>();
+            var visaRefIdsToFetch = new HashSet<long>();
+            var nowUtc = DateTime.UtcNow;
+
+            foreach (var t in rawItems)
+            {
+                if (t.TransactionType != FinancialTransactionType.Outgoing ||
+                    t.ReferenceType != TransactionReferenceType.Visa ||
+                    string.IsNullOrWhiteSpace(t.ReferenceId))
+                {
+                    continue;
+                }
+
+                var cleanVisaId = TransactionReferenceResolver.CleanReferenceId(t.ReferenceId);
+                if (!long.TryParse(cleanVisaId, out var visaId) || visaId <= 0) continue;
+
+                if (ExternalVisaDetailsCache.TryGetValue(visaId, out var cachedVisa) &&
+                    nowUtc - cachedVisa.FetchedAtUtc <= VisaCacheTtl)
+                {
+                    visaMetaById[visaId] = cachedVisa.Metadata;
+                }
+                else
+                {
+                    visaRefIdsToFetch.Add(visaId);
+                }
+            }
+
+            if (visaRefIdsToFetch.Any() && _salesPortalClient != null)
+            {
+                using var visaTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                visaTimeoutCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+                try
+                {
+                    var visaFetchTasks = visaRefIdsToFetch.Select(async visaId =>
+                    {
+                        try
+                        {
+                            var detail = await _salesPortalClient.GetVisaApplicationByIdAsync(visaId, visaTimeoutCts.Token);
+                            if (detail == null) return (visaId, (VisaGovtFeeMetadata?)null);
+
+                            var headName = !string.IsNullOrWhiteSpace(detail.HeadName)
+                                ? detail.HeadName.Trim()
+                                : detail.Agent?.Trim();
+                            var applicantNames = detail.Applicants != null && detail.Applicants.Any()
+                                ? string.Join(", ", detail.Applicants
+                                    .Select(a => string.Join(" ", new[] { a.Prefix, a.FName, a.LName }.Where(s => !string.IsNullOrWhiteSpace(s))))
+                                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                                    .Distinct())
+                                : null;
+                            var countryName = !string.IsNullOrWhiteSpace(detail.CountryName)
+                                ? detail.CountryName.Trim()
+                                : detail.Country?.Trim();
+
+                            var meta = new VisaGovtFeeMetadata(
+                                string.IsNullOrWhiteSpace(detail.DocumentNumber) ? null : detail.DocumentNumber.Trim(),
+                                headName,
+                                string.IsNullOrWhiteSpace(applicantNames) ? null : applicantNames,
+                                countryName,
+                                string.IsNullOrWhiteSpace(detail.VisaPackName) ? null : detail.VisaPackName.Trim());
+                            return (visaId, (VisaGovtFeeMetadata?)meta);
+                        }
+                        catch
+                        {
+                            return (visaId, (VisaGovtFeeMetadata?)null);
+                        }
+                    });
+
+                    var fetchedVisas = await Task.WhenAll(visaFetchTasks);
+                    foreach (var (visaId, meta) in fetchedVisas)
+                    {
+                        if (meta != null)
+                        {
+                            ExternalVisaDetailsCache[visaId] = (nowUtc, meta);
+                            visaMetaById[visaId] = meta;
+                        }
+                    }
+                }
+                catch { }
+            }
+
             // 2. Resolve accounts & banks
             var accountIds = rawItems
                 .Where(t => t.SourceAccountId.HasValue).Select(t => t.SourceAccountId!.Value)
@@ -499,8 +589,43 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 bool isSalaryTxn = t.ReferenceType == TransactionReferenceType.Salary || (t.Description != null && t.Description.Contains("Salary Payout", StringComparison.OrdinalIgnoreCase));
 
                 bool isTransferRef = t.ReferenceType == TransactionReferenceType.Transfer;
+                VisaGovtFeeMetadata? visaMeta = null;
+                if (t.TransactionType == FinancialTransactionType.Outgoing &&
+                    t.ReferenceType == TransactionReferenceType.Visa &&
+                    !string.IsNullOrWhiteSpace(t.ReferenceId))
+                {
+                    var cleanVisaRefId = TransactionReferenceResolver.CleanReferenceId(t.ReferenceId);
+                    if (long.TryParse(cleanVisaRefId, out var numericVisaId))
+                    {
+                        visaMetaById.TryGetValue(numericVisaId, out visaMeta);
+                    }
+                }
+
                 string narrative;
-                if (isTransferRef && t.PaymentMethod == PaymentMethod.Wallet)
+                if (t.TransactionType == FinancialTransactionType.Outgoing &&
+                    t.ReferenceType == TransactionReferenceType.Visa &&
+                    (visaMeta != null || displayDescription.StartsWith("Govt fee paid for Visa", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (visaMeta != null)
+                    {
+                        var fallbackDocNo = resolvedDocNumbers.TryGetValue($"visa:{TransactionReferenceResolver.CleanReferenceId(t.ReferenceId)}", out var resolvedVisaDoc) && !string.IsNullOrWhiteSpace(resolvedVisaDoc)
+                            ? resolvedVisaDoc
+                            : (!string.IsNullOrWhiteSpace(t.ReferenceId) ? $"#{t.ReferenceId.Trim()}" : string.Empty);
+
+                        displayDescription = BuildVisaGovtFeeDescription(
+                            visaMeta,
+                            fallbackDocNo,
+                            displayDescription);
+                    }
+
+                    bool isDirectBank = (t.SupplierName != null && t.SupplierName.StartsWith("Direct Bank", StringComparison.OrdinalIgnoreCase)) ||
+                                        (!t.SupplierId.HasValue && t.SourceBankId.HasValue && string.Equals(fromName, toName, StringComparison.OrdinalIgnoreCase));
+
+                    narrative = isDirectBank
+                        ? $"{displayDescription} ({t.Amount:N3} BHD via {paymentMethodStr} from {fromName})"
+                        : $"Paid {t.Amount:N3} BHD to {toName} via {paymentMethodStr} from {fromName} — {displayDescription}";
+                }
+                else if (isTransferRef && t.PaymentMethod == PaymentMethod.Wallet)
                 {
                     narrative = !string.IsNullOrWhiteSpace(displayDescription)
                         ? $"{displayDescription} ({t.Amount:N3} BHD via {paymentMethodStr})"
@@ -737,10 +862,44 @@ namespace TexasAccountsPortal.Infrastructure.Services
             {
                 PaymentMethod.Cash => "Cash",
                 PaymentMethod.Bank => "Bank Transfer",
+                PaymentMethod.BankTransfer => "Bank Transfer",
                 PaymentMethod.Credit => "Credit Card",
                 PaymentMethod.Wallet => "Supplier Wallet",
                 _ => method.ToString()
             };
+        }
+
+        private static string BuildVisaGovtFeeDescription(
+            VisaGovtFeeMetadata meta,
+            string fallbackDocNo,
+            string? existingDescription)
+        {
+            var docNo = !string.IsNullOrWhiteSpace(meta.DocumentNumber) ? meta.DocumentNumber : fallbackDocNo;
+            var parts = new List<string>
+            {
+                string.IsNullOrWhiteSpace(docNo) ? "Govt fee paid for Visa" : $"Govt fee paid for Visa {docNo}"
+            };
+
+            if (!string.IsNullOrWhiteSpace(meta.HeadName))
+                parts.Add($"Head: {meta.HeadName}");
+            if (!string.IsNullOrWhiteSpace(meta.ApplicantNames))
+                parts.Add($"Applicant: {meta.ApplicantNames}");
+            if (!string.IsNullOrWhiteSpace(meta.CountryName))
+                parts.Add($"Country: {meta.CountryName}");
+            if (!string.IsNullOrWhiteSpace(meta.PackageName))
+                parts.Add($"Package: {meta.PackageName}");
+
+            var trimmed = existingDescription?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed) &&
+                !string.Equals(trimmed, "INITIAL PAYMENT", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(trimmed, "Government Payment Log", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(trimmed, "Government Fee", StringComparison.OrdinalIgnoreCase) &&
+                !trimmed.StartsWith("Govt fee paid for Visa", StringComparison.OrdinalIgnoreCase))
+            {
+                parts.Add($"Note: {trimmed}");
+            }
+
+            return string.Join(" | ", parts);
         }
 
         private static string NormalizeDescription(string? raw, IReadOnlyDictionary<string, string>? resolvedDocNumbers = null)

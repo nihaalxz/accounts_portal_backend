@@ -152,6 +152,7 @@ namespace TexasAccountsPortal.Infrastructure
             services.AddScoped<IFinancialTransactionService, FinancialTransactionService>();
             services.AddScoped<ISettlementService, SettlementService>();
             services.AddScoped<ISettlementApprovalService, SettlementApprovalService>();
+            services.AddScoped<IHeadDiscountService, HeadDiscountService>();
 
             // Remote Integrations & Payment Workflows
             services.AddScoped<IPaymentMethodResolver, PaymentMethodResolver>();

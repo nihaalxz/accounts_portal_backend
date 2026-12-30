@@ -13,6 +13,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
         }
 
         public DbSet<AccountsUser> Users => Set<AccountsUser>();
+        public DbSet<OtherStaff> OtherStaffs => Set<OtherStaff>();
+        public DbSet<HeadDiscount> HeadDiscounts => Set<HeadDiscount>();
         public DbSet<Bank> Banks => Set<Bank>();
         public DbSet<Account> Accounts => Set<Account>();
         public DbSet<FinancialTransaction> Transactions => Set<FinancialTransaction>();
@@ -64,6 +66,8 @@ namespace TexasAccountsPortal.Infrastructure.Data
 
         // Explicit IAccountsDbContext implementations to satisfy signature matching
         IQueryable<AccountsUser> IAccountsDbContext.Users => Users;
+        IQueryable<OtherStaff> IAccountsDbContext.OtherStaffs => OtherStaffs;
+        IQueryable<HeadDiscount> IAccountsDbContext.HeadDiscounts => HeadDiscounts;
         IQueryable<Bank> IAccountsDbContext.Banks => Banks;
         IQueryable<Account> IAccountsDbContext.Accounts => Accounts;
         IQueryable<FinancialTransaction> IAccountsDbContext.Transactions => Transactions;

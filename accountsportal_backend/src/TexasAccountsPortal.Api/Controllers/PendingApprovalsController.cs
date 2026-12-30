@@ -181,7 +181,11 @@ namespace TexasAccountsPortal.Api.Controllers
                 .AsNoTracking()
                 .CountAsync(c => c.Status == "Pending", ct);
 
-            var total = approvals + expenses + transactions + journals + purchaseReturns + salesReturns + supplierSettlements + salaryPayouts + dealCancellations + supplierPaymentCancellations;
+            var headDiscounts = await _dbContext.HeadDiscounts
+                .AsNoTracking()
+                .CountAsync(d => d.Status == FinancialTransactionStatus.Pending, ct);
+
+            var total = approvals + expenses + transactions + journals + purchaseReturns + salesReturns + supplierSettlements + salaryPayouts + dealCancellations + supplierPaymentCancellations + headDiscounts;
             return Ok(new PendingApprovalsSummaryResponse(
                 approvals,
                 expenses,
@@ -193,7 +197,8 @@ namespace TexasAccountsPortal.Api.Controllers
                 salaryPayouts,
                 dealCancellations,
                 total,
-                supplierPaymentCancellations));
+                supplierPaymentCancellations,
+                headDiscounts));
         }
 
         [HttpGet("{id:long}")]

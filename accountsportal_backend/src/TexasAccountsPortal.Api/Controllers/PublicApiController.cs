@@ -96,32 +96,49 @@ namespace TexasAccountsPortal.Api.Controllers
         }
 
         [HttpGet("banks")]
-        public async Task<IActionResult> GetBanks()
+        public async Task<IActionResult> GetBanks([FromQuery] bool operationsOnly = false)
         {
-            var banks = await _dbContext.Banks
+            var query = _dbContext.Banks
                 .AsNoTracking()
+                .Where(b => b.IsActive && b.DeletedAt == null);
+
+            if (operationsOnly)
+            {
+                query = query.Where(b => b.ShowInOperationsPortal);
+            }
+
+            var banks = await query
+                .OrderBy(b => b.BankName)
                 .Select(b => new
                 {
                     b.Id,
                     b.BankName,
-                    b.AccountNumber
+                    b.AccountNumber,
+                    b.CurrentBalance,
+                    b.IsActive,
+                    b.ShowInOperationsPortal
                 })
                 .ToListAsync();
             return Ok(banks);
         }
+
+        [HttpGet("banks/operations")]
+        public Task<IActionResult> GetOperationsBanks() => GetBanks(operationsOnly: true);
 
         [HttpGet("suppliers")]
         public async Task<IActionResult> GetSuppliers()
         {
             var suppliers = await _dbContext.Suppliers
                 .AsNoTracking()
-                .Where(s => s.IsVerified && s.DeletedAt == null)
+                .Where(s => s.IsVerified && s.IsActive && s.DeletedAt == null)
+                .OrderBy(s => s.Name)
                 .Select(s => new
                 {
                     s.Id,
                     s.Name,
                     s.Code,
-                    s.Categories
+                    s.Categories,
+                    s.IsActive
                 })
                 .ToListAsync();
             return Ok(suppliers);
@@ -330,10 +347,17 @@ namespace TexasAccountsPortal.Api.Controllers
             if (request.Amount < 0)
                 return BadRequest(new { Message = "Payment amount cannot be negative." });
 
-            var supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId);
+            var supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId && s.IsActive && s.DeletedAt == null);
             if (supplier == null)
             {
-                supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.IsVerified && s.DeletedAt == null);
+                if (request.SupplierId > 0)
+                {
+                    var inactiveSupplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId);
+                    if (inactiveSupplier != null && !inactiveSupplier.IsActive)
+                        return BadRequest(new { Message = $"Supplier '{inactiveSupplier.Name}' is inactive and cannot accept new payments." });
+                }
+
+                supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.IsVerified && s.IsActive && s.DeletedAt == null);
                 if (supplier == null)
                     return BadRequest(new { Message = "No active supplier found in Accounts Portal." });
             }
@@ -381,7 +405,9 @@ namespace TexasAccountsPortal.Api.Controllers
             decimal Amount,
             string? ReferenceNumber,
             string? Description,
-            string? RowKey = null
+            string? RowKey = null,
+            long? SourceBankId = null,
+            bool PayImmediatelyFromBank = false
         );
 
         public record BookingSupplierPaymentSummary(
@@ -540,151 +566,302 @@ namespace TexasAccountsPortal.Api.Controllers
             if (string.IsNullOrWhiteSpace(request.ExternalReference))
                 return BadRequest(new { Message = "ExternalReference is required." });
 
-            var existingPayments = await _dbContext.SupplierPayments
-                .Where(p => p.ExternalReference == request.ExternalReference &&
-                            p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
-                            p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Cancelled)
-                .ToListAsync();
+            var executor = HttpContext.RequestServices.GetService<ITransactionalExecutor>();
+            var approvalService = HttpContext.RequestServices.GetService<ISettlementApprovalService>();
+            var docNoGenerator = HttpContext.RequestServices.GetService<TexasAccountsPortal.Domain.Services.IDocumentNumberGenerator>();
+            var actorUserId = request.CreatedByUserId ?? 1;
 
-            if (request.Payments != null)
+            try
             {
-                var docNoGenerator = HttpContext.RequestServices.GetService<TexasAccountsPortal.Domain.Services.IDocumentNumberGenerator>();
-                var matchedExistingIds = new HashSet<long>();
-
-                foreach (var p in request.Payments)
+                async Task<IActionResult> ExecuteSyncAsync(CancellationToken ct)
                 {
-                    if (p.Amount < 0) continue;
+                    var existingPayments = await _dbContext.SupplierPayments
+                        .Where(p => p.ExternalReference == request.ExternalReference &&
+                                    p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
+                                    p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Cancelled)
+                        .ToListAsync(ct);
 
-                    TexasAccountsPortal.Domain.Entities.Supplier? supplier = null;
-                    if (p.SupplierId > 0)
-                    {
-                        supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == p.SupplierId);
-                    }
-                    if (supplier == null && !string.IsNullOrWhiteSpace(p.SupplierName))
-                    {
-                        var nameTrim = p.SupplierName.Trim();
-                        supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Name == nameTrim || s.Code == nameTrim);
-                    }
-                    if (supplier == null)
-                    {
-                        supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.IsVerified && s.DeletedAt == null);
-                    }
-                    if (supplier == null) continue;
+                    var resolvedBankNames = new System.Collections.Generic.Dictionary<long, string>();
 
-                    TexasAccountsPortal.Domain.Entities.SupplierPayment? existing = null;
-                    // 1. PRIMARY MATCH: By SalesFeeRowKey (exact match)
-                    if (!string.IsNullOrWhiteSpace(p.RowKey))
+                    if (request.Payments != null)
                     {
-                        existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) && x.SalesFeeRowKey == p.RowKey);
-                    }
+                        var matchedExistingIds = new System.Collections.Generic.HashSet<long>();
 
-                    // 2. FALLBACK 1: By ReferenceNumber (ONLY for legacy records where SalesFeeRowKey is empty)
-                    if (existing == null && !string.IsNullOrWhiteSpace(p.ReferenceNumber))
-                    {
-                        existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) &&
-                                                                        string.IsNullOrEmpty(x.SalesFeeRowKey) &&
-                                                                        string.Equals(x.ReferenceNumber, p.ReferenceNumber, StringComparison.OrdinalIgnoreCase));
-                    }
-
-                    // 3. FALLBACK 2: By Amount and Supplier (ONLY for legacy unlinked records where BOTH have no RowKey)
-                    if (existing == null && string.IsNullOrWhiteSpace(p.RowKey))
-                    {
-                        existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) &&
-                                                                        string.IsNullOrEmpty(x.SalesFeeRowKey) &&
-                                                                        x.Amount == p.Amount &&
-                                                                        x.SupplierId == supplier.Id);
-                    }
-
-                    if (existing != null)
-                    {
-                        matchedExistingIds.Add(existing.Id);
-                        if (existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending)
+                        foreach (var p in request.Payments)
                         {
-                            if (!string.IsNullOrWhiteSpace(p.RowKey) && string.IsNullOrEmpty(existing.SalesFeeRowKey))
+                            if (p.Amount < 0) continue;
+
+                            bool isDirectBank = p.PayImmediatelyFromBank || (p.SourceBankId.HasValue && p.SourceBankId.Value > 0);
+
+                            TexasAccountsPortal.Domain.Entities.SupplierPayment? existing = null;
+                            if (!string.IsNullOrWhiteSpace(p.RowKey))
                             {
-                                existing.SalesFeeRowKey = p.RowKey;
+                                existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) && x.SalesFeeRowKey == p.RowKey);
                             }
-                            if (existing.SupplierId != supplier.Id)
+                            if (existing == null && !string.IsNullOrWhiteSpace(p.ReferenceNumber))
                             {
-                                existing.UpdateDetails(existing.Amount, supplier.Id, existing.ReferenceNumber, existing.Description);
-                            }
-                        }
-                        else if (existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Approved)
-                        {
-                            if (existing.Amount != p.Amount)
-                            {
-                                existing.NeedsManualReconciliation = true;
-                                existing.ReconciliationNote = $"Sales Portal fee amount changed from {existing.Amount} to {p.Amount} after payment approval.";
+                                existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) &&
+                                                                                string.IsNullOrEmpty(x.SalesFeeRowKey) &&
+                                                                                string.Equals(x.ReferenceNumber, p.ReferenceNumber, StringComparison.OrdinalIgnoreCase));
                             }
 
-                            var salesClient = HttpContext.RequestServices.GetService<TexasAccountsPortal.Application.Interfaces.ISalesPortalClient>();
-                            if (salesClient != null && existing.SupplierId.HasValue)
+                            if (isDirectBank)
                             {
-                                var supp = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == existing.SupplierId.Value);
-                                await salesClient.SyncGovtFeeUpdateAsync(
-                                    request.ServiceType ?? "Visa",
-                                    request.ExternalReference,
-                                    existing.Id,
-                                    existing.Amount,
-                                    existing.SupplierId.Value,
-                                    supp?.Name,
-                                    existing.ReferenceNumber,
-                                    existing.Description,
-                                    status: "verified",
-                                    salesFeeRowKey: existing.SalesFeeRowKey ?? p.RowKey,
-                                    cancellationToken: default
+                                if (existing != null)
+                                {
+                                    matchedExistingIds.Add(existing.Id);
+                                    if (existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Approved)
+                                    {
+                                        if (existing.Amount != p.Amount)
+                                        {
+                                            existing.NeedsManualReconciliation = true;
+                                            existing.ReconciliationNote = $"Sales Portal fee amount changed from {existing.Amount} to {p.Amount} after payment approval.";
+                                        }
+                                        continue;
+                                    }
+                                }
+
+                                if (!p.SourceBankId.HasValue || p.SourceBankId.Value <= 0)
+                                    return BadRequest(new { Message = "A valid bank account must be selected for immediate bank payment." });
+
+                                if (p.Amount <= 0)
+                                    return BadRequest(new { Message = "Payment amount must be greater than zero when paying directly from a bank account." });
+
+                                if (approvalService == null)
+                                    return StatusCode(500, new { Message = "Settlement approval service is unavailable." });
+
+                                var bank = await _dbContext.Banks.FirstOrDefaultAsync(b => b.Id == p.SourceBankId.Value && b.DeletedAt == null, ct);
+                                if (bank == null)
+                                    return BadRequest(new { Message = "Selected bank account was not found." });
+                                if (!bank.IsActive)
+                                    return BadRequest(new { Message = $"Bank account '{bank.BankName}' is inactive and cannot be used for payments." });
+                                if (!bank.ShowInOperationsPortal)
+                                    return BadRequest(new { Message = $"Bank account '{bank.BankName}' is not enabled for Operations Portal payments." });
+                                if (bank.CurrentBalance < p.Amount)
+                                    return BadRequest(new { Message = $"Insufficient balance in '{bank.BankName}'. Available: {bank.CurrentBalance:N3} BHD." });
+
+                                resolvedBankNames[bank.Id] = bank.BankName;
+                                var bankLabel = string.IsNullOrWhiteSpace(p.SupplierName)
+                                    ? $"Direct Bank - {bank.BankName}"
+                                    : p.SupplierName.Trim();
+
+                                TexasAccountsPortal.Domain.Entities.SupplierPayment targetPayment;
+                                if (existing != null && existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending)
+                                {
+                                    existing.ConvertToDirectBankPayment(
+                                        p.Amount,
+                                        bank.Id,
+                                        bankLabel,
+                                        p.ReferenceNumber,
+                                        p.Description ?? "Government Payment Log",
+                                        p.RowKey);
+                                    targetPayment = existing;
+                                }
+                                else
+                                {
+                                    string docNo = "TXSPAY-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+                                    if (docNoGenerator != null)
+                                    {
+                                        try
+                                        {
+                                            docNo = await docNoGenerator.GenerateDocumentNumberAsync("TXSPAY", "Seq_SupplierPaymentDocNo", ct);
+                                        }
+                                        catch { }
+                                    }
+
+                                    targetPayment = TexasAccountsPortal.Domain.Entities.SupplierPayment.Create(
+                                        supplierId: null,
+                                        amount: p.Amount,
+                                        paymentMethod: TexasAccountsPortal.Domain.Enums.PaymentMethod.BankTransfer,
+                                        requestedByUserId: actorUserId,
+                                        sourceBankId: bank.Id,
+                                        sourceAccountId: null,
+                                        sourceType: "bank",
+                                        referenceNumber: p.ReferenceNumber,
+                                        externalReference: request.ExternalReference,
+                                        serviceType: request.ServiceType ?? "Government Fee",
+                                        description: p.Description ?? "Government Payment Log",
+                                        correlationId: Guid.NewGuid().ToString(),
+                                        initialStatus: TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending,
+                                        salesFeeRowKey: p.RowKey,
+                                        isWalkIn: true,
+                                        supplierName: bankLabel
+                                    );
+                                    targetPayment.DocumentNumber = docNo;
+                                    _dbContext.Add(targetPayment);
+                                    existingPayments.Add(targetPayment);
+                                }
+
+                                await _dbContext.SaveChangesAsync(ct);
+                                matchedExistingIds.Add(targetPayment.Id);
+
+                                await approvalService.ApproveSupplierPaymentAsync(
+                                    targetPayment.Id,
+                                    actorUserId,
+                                    clientRowVersion: null,
+                                    notifySalesPortal: false,
+                                    ct);
+
+                                continue;
+                            }
+
+                            TexasAccountsPortal.Domain.Entities.Supplier? supplier = null;
+                            if (p.SupplierId > 0)
+                            {
+                                supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == p.SupplierId, ct);
+                                if (supplier != null && !supplier.IsActive && existing == null)
+                                    return BadRequest(new { Message = $"Supplier '{supplier.Name}' is inactive and cannot accept new payments." });
+                            }
+                            if (supplier == null && !string.IsNullOrWhiteSpace(p.SupplierName))
+                            {
+                                var nameTrim = p.SupplierName.Trim();
+                                supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => (s.Name == nameTrim || s.Code == nameTrim) && s.IsActive && s.DeletedAt == null, ct);
+                            }
+                            if (supplier == null)
+                            {
+                                supplier = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.IsVerified && s.IsActive && s.DeletedAt == null, ct);
+                            }
+                            if (supplier == null) continue;
+
+                            if (existing == null && string.IsNullOrWhiteSpace(p.RowKey))
+                            {
+                                existing = existingPayments.FirstOrDefault(x => !matchedExistingIds.Contains(x.Id) &&
+                                                                                string.IsNullOrEmpty(x.SalesFeeRowKey) &&
+                                                                                x.Amount == p.Amount &&
+                                                                                x.SupplierId == supplier.Id);
+                            }
+
+                            if (existing != null)
+                            {
+                                matchedExistingIds.Add(existing.Id);
+                                if (existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending)
+                                {
+                                    if (!supplier.IsActive && existing.SupplierId != supplier.Id)
+                                        return BadRequest(new { Message = $"Supplier '{supplier.Name}' is inactive and cannot accept new payments." });
+
+                                    if (!string.IsNullOrWhiteSpace(p.RowKey) && string.IsNullOrEmpty(existing.SalesFeeRowKey))
+                                    {
+                                        existing.SalesFeeRowKey = p.RowKey;
+                                    }
+                                    if (existing.SupplierId != supplier.Id)
+                                    {
+                                        existing.UpdateDetails(existing.Amount, supplier.Id, existing.ReferenceNumber, existing.Description);
+                                    }
+                                }
+                                else if (existing.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Approved)
+                                {
+                                    if (existing.Amount != p.Amount)
+                                    {
+                                        existing.NeedsManualReconciliation = true;
+                                        existing.ReconciliationNote = $"Sales Portal fee amount changed from {existing.Amount} to {p.Amount} after payment approval.";
+                                    }
+
+                                    var salesClient = HttpContext.RequestServices.GetService<TexasAccountsPortal.Application.Interfaces.ISalesPortalClient>();
+                                    if (salesClient != null && existing.SupplierId.HasValue)
+                                    {
+                                        var supp = await _dbContext.Suppliers.FirstOrDefaultAsync(s => s.Id == existing.SupplierId.Value, ct);
+                                        await salesClient.SyncGovtFeeUpdateAsync(
+                                            request.ServiceType ?? "Visa",
+                                            request.ExternalReference,
+                                            existing.Id,
+                                            existing.Amount,
+                                            existing.SupplierId.Value,
+                                            supp?.Name,
+                                            existing.ReferenceNumber,
+                                            existing.Description,
+                                            status: "verified",
+                                            salesFeeRowKey: existing.SalesFeeRowKey ?? p.RowKey,
+                                            cancellationToken: ct
+                                        );
+                                    }
+                                    continue;
+                                }
+                            }
+                            else
+                            {
+                                string docNo = "TXSPAY-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+                                if (docNoGenerator != null)
+                                {
+                                    try
+                                    {
+                                        docNo = await docNoGenerator.GenerateDocumentNumberAsync("TXSPAY", "Seq_SupplierPaymentDocNo", ct);
+                                    }
+                                    catch { }
+                                }
+
+                                var payment = TexasAccountsPortal.Domain.Entities.SupplierPayment.Create(
+                                    supplierId: supplier.Id,
+                                    amount: p.Amount,
+                                    paymentMethod: TexasAccountsPortal.Domain.Enums.PaymentMethod.BankTransfer,
+                                    requestedByUserId: actorUserId,
+                                    referenceNumber: p.ReferenceNumber,
+                                    externalReference: request.ExternalReference,
+                                    serviceType: request.ServiceType ?? "Government Fee",
+                                    description: p.Description ?? "Government Payment Log",
+                                    correlationId: Guid.NewGuid().ToString(),
+                                    initialStatus: TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending,
+                                    salesFeeRowKey: p.RowKey
                                 );
+                                payment.DocumentNumber = docNo;
+
+                                _dbContext.Add(payment);
+                                existingPayments.Add(payment);
+                                matchedExistingIds.Add(payment.Id);
                             }
-                            continue;
                         }
                     }
-                    else
+
+                    await _dbContext.SaveChangesAsync(ct);
+
+                    var bankIds = existingPayments
+                        .Where(p => p.SourceBankId.HasValue && !resolvedBankNames.ContainsKey(p.SourceBankId.Value))
+                        .Select(p => p.SourceBankId!.Value)
+                        .Distinct()
+                        .ToList();
+                    if (bankIds.Count > 0)
                     {
-                        string docNo = "TXSPAY-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-                        if (docNoGenerator != null)
-                        {
-                            try
-                            {
-                                docNo = await docNoGenerator.GenerateDocumentNumberAsync("TXSPAY", "Seq_SupplierPaymentDocNo", HttpContext.RequestAborted);
-                            }
-                            catch { }
-                        }
-
-                        var payment = TexasAccountsPortal.Domain.Entities.SupplierPayment.Create(
-                            supplierId: supplier.Id,
-                            amount: p.Amount,
-                            paymentMethod: TexasAccountsPortal.Domain.Enums.PaymentMethod.BankTransfer,
-                            requestedByUserId: request.CreatedByUserId ?? 1,
-                            referenceNumber: p.ReferenceNumber,
-                            externalReference: request.ExternalReference,
-                            serviceType: request.ServiceType ?? "Government Fee",
-                            description: p.Description ?? "Government Payment Log",
-                            correlationId: Guid.NewGuid().ToString(),
-                            initialStatus: TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Pending,
-                            salesFeeRowKey: p.RowKey
-                        );
-                        payment.DocumentNumber = docNo;
-
-                        _dbContext.Add(payment);
-                        existingPayments.Add(payment);
-                        matchedExistingIds.Add(payment.Id);
+                        var bankMap = await _dbContext.Banks
+                            .AsNoTracking()
+                            .Where(b => bankIds.Contains(b.Id))
+                            .ToDictionaryAsync(b => b.Id, b => b.BankName, ct);
+                        foreach (var kv in bankMap) resolvedBankNames[kv.Key] = kv.Value;
                     }
-                }
-            }
 
-            await _dbContext.SaveChangesAsync(default);
-            return Ok(new
-            {
-                Success = true,
-                Payments = existingPayments.Select(p => new
+                    return Ok(new
+                    {
+                        Success = true,
+                        Payments = existingPayments.Select(p => new
+                        {
+                            PaymentId = p.Id,
+                            RowKey = p.SalesFeeRowKey,
+                            Amount = p.Amount,
+                            Status = p.Status.ToString(),
+                            DocumentNumber = p.DocumentNumber,
+                            SourceBankId = p.SourceBankId,
+                            SourceBankName = p.SourceBankId.HasValue && resolvedBankNames.TryGetValue(p.SourceBankId.Value, out var bn) ? bn : null
+                        }).ToList()
+                    });
+                }
+
+                if (executor != null && request.Payments?.Any(p => p.PayImmediatelyFromBank || (p.SourceBankId.HasValue && p.SourceBankId.Value > 0)) == true)
                 {
-                    PaymentId = p.Id,
-                    RowKey = p.SalesFeeRowKey,
-                    Amount = p.Amount,
-                    Status = p.Status.ToString(),
-                    DocumentNumber = p.DocumentNumber
-                }).ToList()
-            });
+                    return await executor.ExecuteInTransactionAsync(ExecuteSyncAsync, HttpContext.RequestAborted);
+                }
+
+                return await ExecuteSyncAsync(HttpContext.RequestAborted);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                return Conflict(new { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
         }
 
         [HttpGet("sales-returns/check")]

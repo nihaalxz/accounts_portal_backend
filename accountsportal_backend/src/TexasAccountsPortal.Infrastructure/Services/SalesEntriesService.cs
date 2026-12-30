@@ -655,8 +655,35 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
+            // 2d. Fetch approved Head Discounts (non-cash wallet credit) for this headId/recipientId matching recipient type
+            var headDiscounts = await dbContext.HeadDiscounts
+                .AsNoTracking()
+                .Where(d => d.RecipientId == headId &&
+                            (d.RecipientType == targetRecipientType || (!isAgent && d.RecipientType == RecipientType.Head)) &&
+                            d.Status == FinancialTransactionStatus.Approved)
+                .ToListAsync(ct);
+
+            foreach (var hd in headDiscounts)
+            {
+                string narrative = string.IsNullOrWhiteSpace(hd.Description)
+                    ? $"Discount: {hd.DocumentNumber}"
+                    : $"Discount: {hd.DocumentNumber} - {hd.Description}";
+
+                combinedEntries.Add(new HeadLedgerEntryResponse(
+                    hd.Id,
+                    "discount",
+                    narrative,
+                    0m,
+                    hd.Amount,
+                    hd.Amount,
+                    hd.ApprovedAt ?? hd.RequestedAt,
+                    "Discount"
+                ));
+            }
+
             // 3. Fetch sales portal ledger (bookings, receipts, sales returns, etc.)
             var matchedSalesReturnIds = new HashSet<long>();
+            var matchedHeadDiscountIds = new HashSet<long>();
             try
             {
                 var salesPortalLedger = await _salesPortalClient.GetHeadLedgerAsync(headId, type, 1, 5000, ct);
@@ -692,6 +719,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
                             continue;
                         }
 
+                        // Deduplicate approved Head Discounts mirrored into Sales Portal HeadLedgers via CreditHeadWallet
+                        if (IsMirroredHeadDiscountEntry(item, headDiscounts, matchedHeadDiscountIds))
+                        {
+                            continue;
+                        }
+
                         // Deduplicate against any existing entry with same receipt document number
                         var docMatch = System.Text.RegularExpressions.Regex.Match(item.Description ?? "", @"TXSRCPT\d+|TXS-ARCPT-[\d-]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         if (docMatch.Success && combinedEntries.Any(e => e.Description != null && e.Description.Contains(docMatch.Value, StringComparison.OrdinalIgnoreCase)))
@@ -710,7 +743,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                                 credit - debit,
                                 item.CreatedAt,
                                 item.PaymentMethod,
-                                item.ServiceId
+                                item.ServiceId,
+                                item.ProcessingStatus,
+                                item.IsDealClosed,
+                                item.DocumentNumber
                             ));
                         }
                     }
@@ -794,11 +830,164 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 }
             }
 
+            await EnrichApprovedSupplierCostsAsync(dbContext, combinedEntries, ct);
+
             var sorted = combinedEntries.OrderBy(e => e.CreatedAt).ThenBy(e => e.Id).ToList();
             var total = sorted.Count;
             var paginated = sorted.Skip((page - 1) * pageSize).Take(pageSize).ToList();
 
             return PagedResponse<HeadLedgerEntryResponse>.Create(paginated, total, page, pageSize);
+        }
+
+        private static string? NormalizeLedgerBookingServiceKey(string? rawType)
+        {
+            return (rawType ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "visa" or "visas" or "visa_application" => "visa_application",
+                "flight" or "flights" or "flight_booking" => "flight_booking",
+                "hotel" or "hotels" or "hotel_booking" => "hotel_booking",
+                "holiday" or "holidays" or "holiday_package" => "holiday_package",
+                "transport" or "transportation" => "transportation",
+                "vfs" or "vfs_appointment" => "vfs_appointment",
+                "other" or "otherservice" or "other_service" => "other_service",
+                _ => null
+            };
+        }
+
+        private static async Task EnrichApprovedSupplierCostsAsync(
+            AccountsDbContext dbContext,
+            List<HeadLedgerEntryResponse> entries,
+            CancellationToken ct)
+        {
+            if (entries.Count == 0) return;
+
+            var bookingMeta = new List<(int Index, string CanonicalService, TransactionReferenceType RefType, long BookingId, string? DocumentNumber, HashSet<string> CandidateRefs)>();
+            var seenBookings = new HashSet<(string CanonicalService, long BookingId)>();
+            var allCandidateRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                var canonicalService = NormalizeLedgerBookingServiceKey(entry.Type);
+                if (canonicalService == null) continue;
+
+                long bookingId = entry.ServiceId ?? (entry.Id > 0 ? entry.Id : 0);
+                if (bookingId <= 0) continue;
+
+                // Ensure duplicate or split rows for the same booking never double-count supplier cost
+                if (!seenBookings.Add((canonicalService, bookingId))) continue;
+
+                var parsedType = TransactionReferenceTypeParser.Normalize(canonicalService);
+                if (!parsedType.HasValue) continue;
+
+                var candidateRefs = TransactionReferenceTypeParser.BuildBookingCandidateRefs(canonicalService, bookingId.ToString());
+                if (!string.IsNullOrWhiteSpace(entry.DocumentNumber))
+                {
+                    var trimmedDoc = entry.DocumentNumber.Trim();
+                    candidateRefs.Add(trimmedDoc);
+                    foreach (var r in TransactionReferenceTypeParser.BuildBookingCandidateRefs(canonicalService, trimmedDoc))
+                    {
+                        candidateRefs.Add(r);
+                    }
+                }
+
+                foreach (var r in candidateRefs)
+                {
+                    allCandidateRefs.Add(r);
+                }
+
+                bookingMeta.Add((i, canonicalService, parsedType.Value, bookingId, entry.DocumentNumber?.Trim(), candidateRefs));
+            }
+
+            if (bookingMeta.Count == 0 || allCandidateRefs.Count == 0) return;
+
+            var refList = allCandidateRefs.ToList();
+            var approvedPayments = await dbContext.SupplierPayments
+                .AsNoTracking()
+                .Where(p => p.Status == FinancialTransactionStatus.Approved &&
+                            p.ExternalReference != null &&
+                            refList.Contains(p.ExternalReference))
+                .Select(p => new { p.Id, p.ExternalReference, p.ServiceType, p.Amount })
+                .ToListAsync(ct);
+
+            var costByEntryIndex = new Dictionary<int, decimal>();
+            foreach (var b in bookingMeta)
+            {
+                costByEntryIndex[b.Index] = 0m;
+            }
+
+            foreach (var sp in approvedPayments)
+            {
+                var extRef = sp.ExternalReference!.Trim();
+                var matchingEntries = bookingMeta.Where(b => b.CandidateRefs.Contains(extRef)).ToList();
+                if (matchingEntries.Count == 0) continue;
+
+                int? targetIndex = null;
+                var spServiceType = sp.ServiceType?.Trim();
+                var spRefType = TransactionReferenceTypeParser.Normalize(spServiceType);
+
+                if (spRefType.HasValue)
+                {
+                    var byType = matchingEntries.FirstOrDefault(b => b.RefType == spRefType.Value);
+                    if (byType.CandidateRefs != null)
+                    {
+                        targetIndex = byType.Index;
+                    }
+                }
+                else
+                {
+                    bool isGovtFee = !string.IsNullOrWhiteSpace(spServiceType) &&
+                                     (spServiceType.Equals("Government Fee", StringComparison.OrdinalIgnoreCase) ||
+                                      spServiceType.Equals("govt_fee", StringComparison.OrdinalIgnoreCase) ||
+                                      spServiceType.Equals("government_fee", StringComparison.OrdinalIgnoreCase) ||
+                                      spServiceType.Equals("Govt Fee", StringComparison.OrdinalIgnoreCase));
+
+                    if (isGovtFee)
+                    {
+                        var exactDocOrVisa = matchingEntries.FirstOrDefault(b =>
+                                (!string.IsNullOrWhiteSpace(b.DocumentNumber) && string.Equals(b.DocumentNumber, extRef, StringComparison.OrdinalIgnoreCase)))
+                            .CandidateRefs != null
+                            ? matchingEntries.First(b => !string.IsNullOrWhiteSpace(b.DocumentNumber) && string.Equals(b.DocumentNumber, extRef, StringComparison.OrdinalIgnoreCase))
+                            : matchingEntries.FirstOrDefault(b => b.RefType == TransactionReferenceType.Visa);
+
+                        if (exactDocOrVisa.CandidateRefs != null)
+                        {
+                            targetIndex = exactDocOrVisa.Index;
+                        }
+                        else if (matchingEntries.Count == 1)
+                        {
+                            targetIndex = matchingEntries[0].Index;
+                        }
+                    }
+                    else if (string.IsNullOrWhiteSpace(spServiceType))
+                    {
+                        var exactDoc = matchingEntries.FirstOrDefault(b =>
+                            !string.IsNullOrWhiteSpace(b.DocumentNumber) &&
+                            string.Equals(b.DocumentNumber, extRef, StringComparison.OrdinalIgnoreCase));
+                        if (exactDoc.CandidateRefs != null)
+                        {
+                            targetIndex = exactDoc.Index;
+                        }
+                        else if (matchingEntries.Count == 1)
+                        {
+                            targetIndex = matchingEntries[0].Index;
+                        }
+                    }
+                }
+
+                if (targetIndex.HasValue)
+                {
+                    costByEntryIndex[targetIndex.Value] += sp.Amount;
+                }
+            }
+
+            foreach (var kvp in costByEntryIndex)
+            {
+                entries[kvp.Key] = entries[kvp.Key] with
+                {
+                    ApprovedSupplierCost = Math.Round(kvp.Value, 3, MidpointRounding.AwayFromZero)
+                };
+            }
         }
 
         private static bool IsMirroredSalesReturnEntry(
@@ -842,6 +1031,49 @@ namespace TexasAccountsPortal.Infrastructure.Services
             }
 
             matchedSalesReturnIds.Add(match.Id);
+            return true;
+        }
+
+        private static bool IsMirroredHeadDiscountEntry(
+            HeadLedgerEntryResponse item,
+            List<HeadDiscount> approvedDiscounts,
+            HashSet<long> matchedDiscountIds)
+        {
+            if (approvedDiscounts.Count == 0 || item.Debit != 0m || item.Credit <= 0m)
+            {
+                return false;
+            }
+
+            bool isDiscountType = string.Equals(item.Type, "discount", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals(item.Type, "head_discount", StringComparison.OrdinalIgnoreCase);
+            bool isDiscountDesc = item.Description != null &&
+                                  (item.Description.StartsWith("Discount", StringComparison.OrdinalIgnoreCase) ||
+                                   item.Description.Contains("TXSDISC", StringComparison.OrdinalIgnoreCase));
+            if (!isDiscountType && !isDiscountDesc)
+            {
+                return false;
+            }
+
+            var desc = item.Description ?? string.Empty;
+            var candidates = approvedDiscounts
+                .Where(d => !matchedDiscountIds.Contains(d.Id) && Math.Abs(d.Amount - item.Credit) < 0.001m)
+                .ToList();
+
+            var match = candidates.FirstOrDefault(d =>
+                    (!string.IsNullOrWhiteSpace(d.DocumentNumber) && desc.Contains(d.DocumentNumber, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(d.Description) && desc.Contains(d.Description, StringComparison.OrdinalIgnoreCase)))
+                ?? candidates.FirstOrDefault(d =>
+                {
+                    var ts = d.ApprovedAt ?? d.RequestedAt;
+                    return Math.Abs((item.CreatedAt - ts).TotalMinutes) <= 5d;
+                });
+
+            if (match == null)
+            {
+                return false;
+            }
+
+            matchedDiscountIds.Add(match.Id);
             return true;
         }
 

@@ -585,7 +585,11 @@ namespace TexasAccountsPortal.Contracts.SalesEntries
         decimal Balance,
         DateTime CreatedAt,
         string? PaymentMethod = null,
-        long? ServiceId = null
+        long? ServiceId = null,
+        string? ProcessingStatus = null,
+        bool? IsDealClosed = null,
+        string? DocumentNumber = null,
+        decimal? ApprovedSupplierCost = null
     );
 
     public record LeadSummaryResponse(

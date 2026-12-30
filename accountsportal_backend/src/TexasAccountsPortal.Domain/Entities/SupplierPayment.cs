@@ -165,5 +165,34 @@ namespace TexasAccountsPortal.Domain.Entities
             }
             UpdatedAt = DateTime.UtcNow;
         }
+
+        public void ConvertToDirectBankPayment(
+            decimal amount,
+            long sourceBankId,
+            string? supplierLabel,
+            string? referenceNumber,
+            string? description,
+            string? salesFeeRowKey = null)
+        {
+            if (Status != FinancialTransactionStatus.Pending)
+                throw new InvalidOperationException("Only pending supplier payments can be updated.");
+
+            if (amount <= 0)
+                throw new ArgumentException("Direct bank payment amount must be positive.", nameof(amount));
+
+            SupplierId = null;
+            IsWalkIn = true;
+            SupplierName = string.IsNullOrWhiteSpace(supplierLabel) ? SupplierName : supplierLabel.Trim();
+            Amount = amount;
+            PaymentMethod = PaymentMethod.BankTransfer;
+            SourceType = "bank";
+            SourceBankId = sourceBankId;
+            SourceAccountId = null;
+            if (referenceNumber != null) ReferenceNumber = referenceNumber;
+            if (description != null) Description = description;
+            if (!string.IsNullOrWhiteSpace(salesFeeRowKey) && string.IsNullOrEmpty(SalesFeeRowKey))
+                SalesFeeRowKey = salesFeeRowKey;
+            UpdatedAt = DateTime.UtcNow;
+        }
     }
 }

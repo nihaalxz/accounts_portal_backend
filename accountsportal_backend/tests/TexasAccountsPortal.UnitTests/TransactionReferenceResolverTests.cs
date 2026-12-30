@@ -211,6 +211,19 @@ namespace TexasAccountsPortal.UnitTests
                     Id: 21, UserId: 1, CountryId: 1, VisaPackId: 1, VisaPackName: "UK Visa", ClientType: "retail", Agent: null, AgentId: null, HeadId: 10, HeadName: "Head Name", ProcessingStatus: "submitted", PaymentStatus: "paid", VisaDocument: null, ApprovalNote: null, RejectionDocument: null, RejectionNote: null, RefundNote: null, PayableAmount: 70m, ExpectedSupplierCost: 30m, Profit: 40m, SupplierId: null, SupplierName: null, RejectionFee: 0m, PaymentProof: null, CreatedAt: DateTime.UtcNow, UpdatedAt: null, Applicants: new List<VisaApplicantResponse>(), DocumentNumber: "TXSVISA000021"
                 ));
             }
+            if (id == 51)
+            {
+                return Task.FromResult<VisaApplicationDetailResponse?>(new VisaApplicationDetailResponse(
+                    Id: 51, UserId: 1, CountryId: 2, VisaPackId: 3, VisaPackName: "14 - DAYS VISIT VISA SINGLE ENTRY", ClientType: "customer", Agent: null, AgentId: null, HeadId: 12, HeadName: "BILAL GENERAL", ProcessingStatus: "Operator Work Complete", PaymentStatus: "paid", VisaDocument: null, ApprovalNote: null, RejectionDocument: null, RejectionNote: null, RefundNote: null, PayableAmount: 13m, ExpectedSupplierCost: 5m, Profit: 8m, SupplierId: null, SupplierName: "Direct Bank - devbank", RejectionFee: 0m, PaymentProof: null, CreatedAt: DateTime.UtcNow, UpdatedAt: null,
+                    Applicants: new List<VisaApplicantResponse>
+                    {
+                        new(101, "Mr.", "Mizba", "Mohammed", null, "Indian", null, null, null, "AT091792", null, 13m, 5m, 8m, true, null, "paid", null, null, null, null)
+                    },
+                    DocumentNumber: "TXSVISA404422",
+                    CountryName: "Bahrain",
+                    Country: "Bahrain"
+                ));
+            }
             return Task.FromResult<VisaApplicationDetailResponse?>(null);
         }
 

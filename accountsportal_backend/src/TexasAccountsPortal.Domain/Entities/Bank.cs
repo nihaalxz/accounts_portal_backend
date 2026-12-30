@@ -16,6 +16,7 @@ namespace TexasAccountsPortal.Domain.Entities
         
         public long CreatedBy { get; set; }
         public bool IsActive { get; set; } = true;
+        public bool ShowInOperationsPortal { get; set; } = false;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? DeletedAt { get; set; }

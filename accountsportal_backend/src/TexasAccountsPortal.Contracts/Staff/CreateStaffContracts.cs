@@ -57,4 +57,14 @@ namespace TexasAccountsPortal.Contracts.Staff
     public record UpdateStaffPasswordRequest(
         string NewPassword
     );
+
+    public record CreateOtherStaffRequest(
+        string Name,
+        string? Email,
+        string Role
+    );
+
+    public record UpdateOtherStaffRoleRequest(
+        string Role
+    );
 }

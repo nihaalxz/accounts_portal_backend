@@ -23,6 +23,7 @@ namespace TexasAccountsPortal.Domain.Entities
 
         public List<string> Categories { get; set; } = new();
         public bool IsVerified { get; set; } = true;
+        public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? DeletedAt { get; set; }

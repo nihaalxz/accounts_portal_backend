@@ -37,6 +37,7 @@ namespace TexasAccountsPortal.Api.Controllers
                     b.Balance,
                     b.CurrentBalance,
                     b.IsActive,
+                    b.ShowInOperationsPortal,
                     b.CreatedAt
                 ))
                 .ToListAsync();
@@ -116,6 +117,7 @@ namespace TexasAccountsPortal.Api.Controllers
                 bank.Balance,
                 bank.CurrentBalance,
                 bank.IsActive,
+                bank.ShowInOperationsPortal,
                 bank.CreatedAt
             ));
         }
@@ -193,7 +195,43 @@ namespace TexasAccountsPortal.Api.Controllers
 
             await _dbContext.SaveChangesAsync(default);
 
-            return Ok(new { Message = $"Bank is now {(bank.IsActive ? "active" : "inactive")}." });
+            return Ok(new { Message = $"Bank is now {(bank.IsActive ? "active" : "inactive")}.", IsActive = bank.IsActive });
+        }
+
+        [HttpPost("{id}/toggle-operations-visibility")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> ToggleOperationsVisibility(long id)
+        {
+            var bank = await _dbContext.FindAsync<Bank>(new object[] { id }, default);
+            if (bank == null)
+            {
+                return NotFound(new { Message = "Bank not found." });
+            }
+
+            var oldState = System.Text.Json.JsonSerializer.Serialize(bank);
+
+            bank.ShowInOperationsPortal = !bank.ShowInOperationsPortal;
+            bank.UpdatedAt = DateTime.UtcNow;
+
+            var audit = new AuditLog
+            {
+                ActorUserId = GetCurrentUserId(),
+                Action = "Bank Operations Visibility Toggled",
+                EntityType = "Bank",
+                EntityId = bank.Id.ToString(),
+                OldState = oldState,
+                NewState = System.Text.Json.JsonSerializer.Serialize(bank),
+                CorrelationId = Guid.NewGuid().ToString()
+            };
+            _dbContext.Add(audit);
+
+            await _dbContext.SaveChangesAsync(default);
+
+            return Ok(new
+            {
+                Message = $"Bank {(bank.ShowInOperationsPortal ? "will now appear" : "has been hidden")} in the Operations Portal.",
+                ShowInOperationsPortal = bank.ShowInOperationsPortal
+            });
         }
     }
 }

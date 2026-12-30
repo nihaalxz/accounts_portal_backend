@@ -683,6 +683,197 @@ namespace TexasAccountsPortal.Api.Controllers
             return Ok(new { Message = "HR staff password updated successfully." });
         }
 
+        /// <summary>
+        /// GET /api/staffs/other
+        /// Returns all non-portal staff members (e.g. Software Developer, Company Admin, Dummy Staff).
+        /// </summary>
+        [HttpGet("other")]
+        public async Task<ActionResult<IEnumerable<StaffUserResponse>>> GetOtherStaff(CancellationToken ct = default)
+        {
+            var list = await _dbContext.OtherStaffs
+                .AsNoTracking()
+                .OrderByDescending(u => u.CreatedAt)
+                .Select(u => new StaffUserResponse(
+                    u.Id,
+                    u.Name,
+                    u.Email ?? string.Empty,
+                    string.IsNullOrWhiteSpace(u.Role) ? "Other Staff" : u.Role,
+                    u.IsActive,
+                    null,
+                    null,
+                    null,
+                    u.CreatedAt,
+                    u.UpdatedAt,
+                    new List<string>(),
+                    0m,
+                    0m
+                ))
+                .ToListAsync(ct);
+
+            return Ok(list);
+        }
+
+        /// <summary>
+        /// POST /api/staffs/other
+        /// Creates a non-portal staff member (directory &amp; payroll only; no portal login).
+        /// </summary>
+        [HttpPost("other")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<ActionResult<StaffUserResponse>> CreateOtherStaff(
+            [FromBody] CreateOtherStaffRequest request,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(request.Name))
+            {
+                return BadRequest(new { Message = "Name is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Role))
+            {
+                return BadRequest(new { Message = "Role / designation is required." });
+            }
+
+            string? emailLower = string.IsNullOrWhiteSpace(request.Email)
+                ? null
+                : request.Email.Trim().ToLowerInvariant();
+
+            if (emailLower != null)
+            {
+                var duplicate = await _dbContext.OtherStaffs
+                    .AsNoTracking()
+                    .AnyAsync(u => u.Email != null && u.Email.ToLower() == emailLower, ct);
+                if (duplicate)
+                {
+                    return Conflict(new { Message = $"Other staff member with email '{request.Email!.Trim()}' already exists." });
+                }
+            }
+
+            var staff = new OtherStaff
+            {
+                Name = request.Name.Trim(),
+                Email = emailLower,
+                Role = request.Role.Trim(),
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+
+            _dbContext.Add(staff);
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new StaffUserResponse(
+                staff.Id,
+                staff.Name,
+                staff.Email ?? string.Empty,
+                staff.Role,
+                staff.IsActive,
+                null,
+                null,
+                null,
+                staff.CreatedAt,
+                staff.UpdatedAt,
+                new List<string>(),
+                0m,
+                0m
+            ));
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/other/{id}/email
+        /// Updates or clears the optional email address for an Other Staff member.
+        /// </summary>
+        [HttpPut("other/{id:long}/email")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateOtherStaffEmail(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffEmailRequest request,
+            CancellationToken ct = default)
+        {
+            var staff = await _dbContext.OtherStaffs.FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (staff == null)
+            {
+                return NotFound(new { Message = "Other staff member not found." });
+            }
+
+            string? cleanEmail = string.IsNullOrWhiteSpace(request.NewEmail)
+                ? null
+                : request.NewEmail.Trim().ToLowerInvariant();
+
+            if (cleanEmail != null)
+            {
+                var duplicate = await _dbContext.OtherStaffs
+                    .AsNoTracking()
+                    .AnyAsync(u => u.Id != id && u.Email != null && u.Email.ToLower() == cleanEmail, ct);
+                if (duplicate)
+                {
+                    return Conflict(new { Message = $"Email '{cleanEmail}' is already assigned to another staff member." });
+                }
+            }
+
+            staff.Email = cleanEmail;
+            staff.UpdatedAt = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new { Message = $"Email updated for '{staff.Name}'." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/other/{id}/role
+        /// Updates the role / designation for an Other Staff member.
+        /// </summary>
+        [HttpPut("other/{id:long}/role")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateOtherStaffRole(
+            [FromRoute] long id,
+            [FromBody] UpdateOtherStaffRoleRequest request,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(request.Role))
+            {
+                return BadRequest(new { Message = "Role / designation is required." });
+            }
+
+            var staff = await _dbContext.OtherStaffs.FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (staff == null)
+            {
+                return NotFound(new { Message = "Other staff member not found." });
+            }
+
+            staff.Role = request.Role.Trim();
+            staff.UpdatedAt = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new { Message = $"Role updated to '{staff.Role}' for '{staff.Name}'." });
+        }
+
+        /// <summary>
+        /// PUT /api/staffs/other/{id}/status
+        /// Activates or deactivates an Other Staff member.
+        /// </summary>
+        [HttpPut("other/{id:long}/status")]
+        [Authorize(Policy = "RequireMasterAccountant")]
+        public async Task<IActionResult> UpdateOtherStaffStatus(
+            [FromRoute] long id,
+            [FromBody] UpdateStaffStatusRequest request,
+            CancellationToken ct = default)
+        {
+            var staff = await _dbContext.OtherStaffs.FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (staff == null)
+            {
+                return NotFound(new { Message = "Other staff member not found." });
+            }
+
+            staff.IsActive = request.IsActive;
+            staff.UpdatedAt = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(ct);
+
+            return Ok(new
+            {
+                Message = $"Other staff member '{staff.Name}' {(staff.IsActive ? "activated" : "deactivated")} successfully.",
+                IsActive = staff.IsActive
+            });
+        }
+
         private async Task RevokeAccountsUserRefreshTokensAsync(long userId, CancellationToken ct)
         {
             var activeTokens = await _dbContext.RefreshTokens

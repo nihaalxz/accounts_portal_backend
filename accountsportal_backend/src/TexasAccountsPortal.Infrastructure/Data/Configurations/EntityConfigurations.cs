@@ -26,6 +26,59 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
         }
     }
 
+    public class OtherStaffConfiguration : IEntityTypeConfiguration<OtherStaff>
+    {
+        public void Configure(EntityTypeBuilder<OtherStaff> builder)
+        {
+            builder.ToTable("other_staffs");
+            builder.HasKey(o => o.Id);
+            builder.Property(o => o.Name).IsRequired().HasMaxLength(255);
+            builder.Property(o => o.Email).HasMaxLength(255);
+            builder.Property(o => o.Role).IsRequired().HasMaxLength(100);
+            builder.Property(o => o.IsActive).HasDefaultValue(true);
+            builder.HasIndex(o => o.IsActive);
+            builder.HasIndex(o => o.Name);
+        }
+    }
+
+    public class HeadDiscountConfiguration : IEntityTypeConfiguration<HeadDiscount>
+    {
+        public void Configure(EntityTypeBuilder<HeadDiscount> builder)
+        {
+            builder.ToTable("head_discounts");
+            builder.HasKey(d => d.Id);
+            builder.Property(d => d.DocumentNumber).IsRequired().HasMaxLength(30);
+            builder.HasIndex(d => d.DocumentNumber).IsUnique();
+
+            builder.Property(d => d.RecipientType)
+                .HasConversion(
+                    v => v.ToString().ToLower(),
+                    v => (RecipientType)System.Enum.Parse(typeof(RecipientType), v, true)
+                ).HasMaxLength(30);
+
+            builder.Property(d => d.RecipientName).IsRequired().HasMaxLength(255);
+            builder.Property(d => d.Amount).HasColumnType("decimal(19,3)");
+            builder.Property(d => d.Description).IsRequired().HasMaxLength(500);
+            builder.Property(d => d.Reference).HasMaxLength(150);
+            builder.Property(d => d.Notes).HasMaxLength(500);
+            builder.Property(d => d.RejectionReason).HasMaxLength(500);
+            builder.Property(d => d.CorrelationId).HasMaxLength(100);
+
+            builder.Property(d => d.Status)
+                .HasConversion(
+                    v => v.ToString().ToLower(),
+                    v => (FinancialTransactionStatus)System.Enum.Parse(typeof(FinancialTransactionStatus), v, true)
+                ).HasMaxLength(30);
+
+            builder.Property(d => d.RowVersion)
+                .IsRowVersion()
+                .IsConcurrencyToken();
+
+            builder.HasIndex(d => new { d.Status, d.CreatedAt });
+            builder.HasIndex(d => new { d.RecipientType, d.RecipientId });
+        }
+    }
+
     public class BankConfiguration : IEntityTypeConfiguration<Bank>
     {
         public void Configure(EntityTypeBuilder<Bank> builder)
@@ -38,6 +91,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             
             builder.Property(b => b.Balance).HasColumnType("decimal(19,3)");
             builder.Property(b => b.CurrentBalance).HasColumnType("decimal(19,3)");
+            builder.Property(b => b.ShowInOperationsPortal).HasDefaultValue(false);
             
             builder.Property(b => b.RowVersion)
                 .IsRowVersion()
@@ -145,6 +199,7 @@ namespace TexasAccountsPortal.Infrastructure.Data.Configurations
             builder.HasIndex(s => s.Code).IsUnique();
 
             builder.Property(s => s.Wallet).HasColumnType("decimal(19,3)");
+            builder.Property(s => s.IsActive).HasDefaultValue(true);
 
             builder.Property(s => s.Categories)
                 .HasConversion(

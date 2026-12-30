@@ -747,6 +747,26 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     ExpenseCount: g.Count(),
                     TotalAmount: g.Sum(e => e.Amount)
                 ))
+                .ToList();
+
+            var approvedHeadDiscounts = await _db.HeadDiscounts
+                .AsNoTracking()
+                .Where(d => d.Status == FinancialTransactionStatus.Approved &&
+                            (d.ApprovedAt ?? d.RequestedAt) >= start &&
+                            (d.ApprovedAt ?? d.RequestedAt) <= end)
+                .ToListAsync(cancellationToken);
+
+            if (approvedHeadDiscounts.Count > 0)
+            {
+                expenseGroupItems.Add(new ExpenseCategorySummaryItem(
+                    CategoryId: 0,
+                    CategoryName: "Customer & Agent Discounts",
+                    ExpenseCount: approvedHeadDiscounts.Count,
+                    TotalAmount: approvedHeadDiscounts.Sum(d => d.Amount)
+                ));
+            }
+
+            expenseGroupItems = expenseGroupItems
                 .OrderByDescending(x => x.TotalAmount)
                 .ToList();
 

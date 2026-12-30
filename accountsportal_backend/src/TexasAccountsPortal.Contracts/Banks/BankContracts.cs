@@ -13,6 +13,7 @@ namespace TexasAccountsPortal.Contracts.Banks
         decimal Balance,
         decimal CurrentBalance,
         bool IsActive,
+        bool ShowInOperationsPortal,
         DateTime CreatedAt
     );
 }

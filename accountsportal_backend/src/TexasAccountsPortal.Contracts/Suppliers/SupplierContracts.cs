@@ -13,6 +13,7 @@ namespace TexasAccountsPortal.Contracts.Suppliers
         string Code,
         decimal Wallet,
         bool IsVerified,
+        bool IsActive,
         List<string> Categories,
         DateTime CreatedAt
     );

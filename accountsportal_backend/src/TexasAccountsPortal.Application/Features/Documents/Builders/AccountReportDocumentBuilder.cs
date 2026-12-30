@@ -445,6 +445,14 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
             return $"{receiptPrefix} [{receiptDocNo}] for {headWithDot}";
         }
 
+        // Prefer enriched narrative for Visa govt fee outflows (shows Visa Doc No, Head, Applicant, Country, Package)
+        if (t.TransactionType == FinancialTransactionType.Outgoing &&
+            t.ReferenceType == TransactionReferenceType.Visa &&
+            !string.IsNullOrWhiteSpace(mt?.DisplayNarrative))
+        {
+            return mt.DisplayNarrative;
+        }
+
         // Default narration for non-receipts
         string defaultNarration = t.Description ?? (isBankStatement ? "Bank Movement" : "Cash Movement");
         string? refText = !string.IsNullOrWhiteSpace(t.ReferenceId)
