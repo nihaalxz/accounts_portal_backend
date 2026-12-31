@@ -73,9 +73,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 .ToList();
 
             var opsSyncedTxs = new HashSet<FinancialTransaction>(ReferenceEqualityComparer.Instance);
+            var opsAutoApprovedTxs = new HashSet<FinancialTransaction>(ReferenceEqualityComparer.Instance);
             var opsSyncedCandidateRefs = rawItems
                 .Where(t => t.TransactionType == FinancialTransactionType.Outgoing
-                            && t.SupplierId.HasValue
+                            && (t.SupplierId.HasValue || t.SourceBankId.HasValue || !string.IsNullOrWhiteSpace(t.SupplierName))
                             && !string.IsNullOrWhiteSpace(t.ReferenceId)
                             && t.CreatedBy > 0)
                 .Select(t => t.ReferenceId!)
@@ -88,7 +89,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     .AsNoTracking()
                     .Where(sp => sp.ExternalReference != null
                                  && opsSyncedCandidateRefs.Contains(sp.ExternalReference)
-                                 && sp.SupplierId.HasValue
+                                 && (sp.SupplierId.HasValue || sp.IsWalkIn || sp.SourceBankId.HasValue)
                                  && (!string.IsNullOrEmpty(sp.SalesFeeRowKey)
                                      || sp.ServiceType == "Government Fee"
                                      || sp.ServiceType == "govt_fee"
@@ -96,7 +97,9 @@ namespace TexasAccountsPortal.Infrastructure.Services
                     .Select(sp => new
                     {
                         sp.ExternalReference,
-                        SupplierId = sp.SupplierId!.Value,
+                        sp.SupplierId,
+                        sp.IsWalkIn,
+                        sp.SourceBankId,
                         sp.Amount,
                         sp.RequestedByUserId,
                         sp.ApprovedByUserId
@@ -106,21 +109,35 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 foreach (var t in rawItems)
                 {
                     if (t.TransactionType != FinancialTransactionType.Outgoing
-                        || !t.SupplierId.HasValue
+                        || (!t.SupplierId.HasValue && !t.SourceBankId.HasValue && string.IsNullOrWhiteSpace(t.SupplierName))
                         || string.IsNullOrWhiteSpace(t.ReferenceId)
                         || t.CreatedBy <= 0)
                     {
                         continue;
                     }
 
-                    if (syncedPayments.Any(sp =>
+                    var matchedSp = syncedPayments.FirstOrDefault(sp =>
                         sp.ExternalReference == t.ReferenceId
-                        && sp.SupplierId == t.SupplierId.Value
                         && sp.Amount == t.Amount
                         && sp.RequestedByUserId == t.CreatedBy
-                        && (!t.ApprovedBy.HasValue || !sp.ApprovedByUserId.HasValue || sp.ApprovedByUserId.Value == t.ApprovedBy.Value)))
+                        && (!t.ApprovedBy.HasValue || !sp.ApprovedByUserId.HasValue || sp.ApprovedByUserId.Value == t.ApprovedBy.Value)
+                        && (t.SupplierId.HasValue
+                            ? sp.SupplierId == t.SupplierId.Value
+                            : (!sp.SupplierId.HasValue
+                               && (sp.IsWalkIn || sp.SourceBankId.HasValue)
+                               && (!t.SourceBankId.HasValue || !sp.SourceBankId.HasValue || sp.SourceBankId.Value == t.SourceBankId.Value))));
+
+                    if (matchedSp != null)
                     {
                         opsSyncedTxs.Add(t);
+                        if (!matchedSp.SupplierId.HasValue
+                            && matchedSp.IsWalkIn
+                            && matchedSp.SourceBankId.HasValue
+                            && t.ApprovedBy.HasValue
+                            && t.ApprovedBy.Value == t.CreatedBy)
+                        {
+                            opsAutoApprovedTxs.Add(t);
+                        }
                     }
                 }
             }
@@ -128,7 +145,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var userIds = rawItems
                 .Where(t => t.CreatedBy > 0 && !opsSyncedTxs.Contains(t))
                 .Select(t => t.CreatedBy)
-                .Concat(rawItems.Where(t => t.ApprovedBy.HasValue).Select(t => t.ApprovedBy!.Value))
+                .Concat(rawItems.Where(t => t.ApprovedBy.HasValue && !opsAutoApprovedTxs.Contains(t)).Select(t => t.ApprovedBy!.Value))
                 .Concat(rawItems.Where(t => t.RejectedBy.HasValue).Select(t => t.RejectedBy!.Value))
                 .Where(id => id > 0)
                 .Distinct()
@@ -137,6 +154,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var opsUserIds = rawItems
                 .Where(t => t.CreatedBy > 0 && opsSyncedTxs.Contains(t))
                 .Select(t => t.CreatedBy)
+                .Concat(rawItems.Where(t => t.ApprovedBy.HasValue && opsAutoApprovedTxs.Contains(t)).Select(t => t.ApprovedBy!.Value))
+                .Where(id => id > 0)
                 .Distinct()
                 .ToList();
 
@@ -495,7 +514,11 @@ namespace TexasAccountsPortal.Infrastructure.Services
                         : (t.CreatedBy > 0 ? $"User #{t.CreatedBy}" : (!string.IsNullOrEmpty(t.ReferenceId) ? "Automated Post" : "System")));
 
                 string? approvedByName = t.ApprovedBy.HasValue
-                    ? (usersDict.TryGetValue(t.ApprovedBy.Value, out var ab) ? ab : $"User #{t.ApprovedBy.Value}")
+                    ? (opsAutoApprovedTxs.Contains(t)
+                        ? (opsUsersDict.TryGetValue(t.ApprovedBy.Value, out var opApprovedName)
+                            ? opApprovedName
+                            : (t.ApprovedBy.Value == 1 ? "Admin" : $"Operator #{t.ApprovedBy.Value}"))
+                        : (usersDict.TryGetValue(t.ApprovedBy.Value, out var ab) ? ab : $"User #{t.ApprovedBy.Value}"))
                     : null;
 
                 string? rejectedByName = t.RejectedBy.HasValue

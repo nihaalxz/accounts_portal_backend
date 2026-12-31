@@ -313,6 +313,74 @@ namespace TexasAccountsPortal.UnitTests
             Assert.DoesNotContain("Direct Bank - devbank", res.DisplayNarrative);
         }
 
+        [Fact]
+        public async Task MapToResponsesAsync_DirectBankOpsSyncedPayment_ResolvesInitiatedAndApprovedByToOperationsUser()
+        {
+            TransactionPresentationMapper.ExternalOpsUsersCache.Clear();
+            TransactionPresentationMapper.ExternalUsersCache.Clear();
+
+            var options = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+                .Options;
+
+            using var dbContext = new AccountsDbContext(options);
+
+            dbContext.Users.Add(
+                new AccountsUser { Id = 8, Name = "ASHKAR K", Email = "ashkartexas@gmail.com", PasswordHash = "hash", UserType = "Accounts", IsActive = true }
+            );
+            var bank = new Bank { BankName = "STC - BH NPRA", AccountNumber = "123456", CreatedBy = 1, ShowInOperationsPortal = true };
+            dbContext.Banks.Add(bank);
+            await dbContext.SaveChangesAsync();
+
+            var syncedPayment = SupplierPayment.Create(
+                supplierId: null,
+                amount: 5.000m,
+                paymentMethod: PaymentMethod.BankTransfer,
+                requestedByUserId: 8,
+                sourceBankId: bank.Id,
+                sourceType: "bank",
+                referenceNumber: null,
+                externalReference: "22620",
+                serviceType: "Visa",
+                description: "Govt fee paid for Visa TXSVISA623581",
+                correlationId: Guid.NewGuid().ToString(),
+                initialStatus: FinancialTransactionStatus.Pending,
+                salesFeeRowKey: "4a618487-9776-4f0c-9006-68756042e4de",
+                isWalkIn: true,
+                supplierName: "Direct Bank - STC - BH NPRA"
+            );
+            syncedPayment.Approve(8);
+            dbContext.SupplierPayments.Add(syncedPayment);
+
+            var directBankTx = FinancialTransaction.Create(
+                FinancialTransactionType.Outgoing,
+                5.000m,
+                PaymentMethod.BankTransfer,
+                createdBy: 8,
+                sourceBankId: bank.Id,
+                referenceType: TransactionReferenceType.Visa,
+                referenceId: "22620",
+                description: "Govt fee paid for Visa TXSVISA623581",
+                supplierId: null,
+                supplierName: "Direct Bank - STC - BH NPRA"
+            );
+            directBankTx.Approve(8);
+            dbContext.Transactions.Add(directBankTx);
+            await dbContext.SaveChangesAsync();
+
+            var fakeOpsClient = new FakeOperationalPortalClient(new[]
+            {
+                new OperationalUserResponse(8, "SHAMJAD", "shamjadtexas@gmail.com", "Operations", true, new List<string>(), null, null, DateTime.UtcNow, null)
+            });
+
+            var mapper = new TransactionPresentationMapper(dbContext, null, fakeOpsClient, null);
+            var responses = await mapper.MapToResponsesAsync(new[] { directBankTx });
+
+            var mapped = Assert.Single(responses);
+            Assert.Equal("SHAMJAD", mapped.CreatedByName);
+            Assert.Equal("SHAMJAD", mapped.ApprovedByName);
+        }
+
         private sealed class FakeOperationalPortalClient : IOperationalPortalClient
         {
             private readonly IEnumerable<OperationalUserResponse> _users;
