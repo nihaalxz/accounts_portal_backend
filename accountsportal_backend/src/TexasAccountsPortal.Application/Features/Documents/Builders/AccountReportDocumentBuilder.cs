@@ -1026,10 +1026,9 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
             {
                 new() { Header = "DATE", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Center },
                 new() { Header = "TYPE", RelativeWidth = 1.0f, IsMonoFont = true },
-                new() { Header = "REFERENCE NARRATION", RelativeWidth = 2.8f, IsBold = true },
+                new() { Header = "REFERENCE NARRATION", RelativeWidth = 3.2f, IsBold = true },
                 new() { Header = "PROCESS STATUS", RelativeWidth = 1.2f, Alignment = ColumnAlignment.Center },
                 new() { Header = "DEAL STATUS", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Center },
-                new() { Header = "SUPPLIER COST", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#d97706" },
                 new() { Header = "DEBIT (-)", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#dc2626" },
                 new() { Header = "CREDIT (+)", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#059669" },
                 new() { Header = "RUNNING BAL", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#1b2559" }
@@ -1042,7 +1041,6 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 start.HasValue ? start.Value.ToString("dd/MM/yyyy") : "-",
                 "-",
                 "OPENING BALANCE - Balance Brought Forward",
-                "-",
                 "-",
                 "-",
                 "-",
@@ -1090,16 +1088,13 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
 
             decimal displayDebits = 0m;
             decimal displayCredits = 0m;
-            decimal displaySupplierCost = 0m;
 
             foreach (var (item, rowRunningBal) in filteredEntries)
             {
                 decimal debit = item.Debit;
                 decimal credit = item.Credit;
-                decimal supplierCost = item.ApprovedSupplierCost ?? 0m;
                 displayDebits += debit;
                 displayCredits += credit;
-                displaySupplierCost += supplierCost;
 
                 string processLabel = !string.IsNullOrWhiteSpace(item.ProcessingStatus)
                     ? FormatLedgerLabel(item.ProcessingStatus)
@@ -1110,9 +1105,6 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                     false => "Open Deal",
                     _ => "-"
                 };
-                string supplierCostStr = item.ApprovedSupplierCost.HasValue
-                    ? item.ApprovedSupplierCost.Value.ToString("0.000")
-                    : "-";
 
                 model.Table.Rows.Add(new List<string>
                 {
@@ -1121,7 +1113,6 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                     item.Description ?? "Statement Entry",
                     processLabel,
                     dealLabel,
-                    supplierCostStr,
                     debit > 0 ? debit.ToString("0.000") : "-",
                     credit > 0 ? credit.ToString("0.000") : "-",
                     FormatSignedBalance(rowRunningBal)
@@ -1135,7 +1126,6 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 "Total Movements",
                 "-",
                 "-",
-                displaySupplierCost.ToString("0.000"),
                 displayDebits.ToString("0.000"),
                 displayCredits.ToString("0.000"),
                 FormatSignedBalance(runningBal)

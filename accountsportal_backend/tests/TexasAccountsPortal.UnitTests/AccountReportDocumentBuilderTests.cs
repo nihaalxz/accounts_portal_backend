@@ -677,9 +677,9 @@ namespace TexasAccountsPortal.UnitTests
             Assert.NotNull(model);
             Assert.True(model.IsLandscape);
 
-            // 9 columns: existing 6 + Process Status, Deal Status, Supplier Cost only (no Payment Method)
+            // 8 columns: existing 6 + Process Status and Deal Status only (no Payment Method or Supplier Cost)
             Assert.Equal(
-                new[] { "DATE", "TYPE", "REFERENCE NARRATION", "PROCESS STATUS", "DEAL STATUS", "SUPPLIER COST", "DEBIT (-)", "CREDIT (+)", "RUNNING BAL" },
+                new[] { "DATE", "TYPE", "REFERENCE NARRATION", "PROCESS STATUS", "DEAL STATUS", "DEBIT (-)", "CREDIT (+)", "RUNNING BAL" },
                 model.Table.Columns.ConvertAll(c => c.Header));
 
             // Existing 4 financial summary cards only (no extra operational KPI cards)
@@ -692,19 +692,16 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal(4, model.Table.Rows.Count);
             Assert.Equal("Printed", model.Table.Rows[2][3]);
             Assert.Equal("Open Deal", model.Table.Rows[2][4]);
-            Assert.Equal("12.500", model.Table.Rows[2][5]);
-            Assert.Equal("+10.000", model.Table.Rows[2][8]);
+            Assert.Equal("+10.000", model.Table.Rows[2][7]);
 
             Assert.Equal("Success", model.Table.Rows[3][3]);
             Assert.Equal("Closed Deal", model.Table.Rows[3][4]);
-            Assert.Equal("18.000", model.Table.Rows[3][5]);
-            Assert.Equal("-15.000", model.Table.Rows[3][8]);
+            Assert.Equal("-15.000", model.Table.Rows[3][7]);
 
             Assert.NotNull(model.Table.TotalRow);
-            Assert.Equal("30.500", model.Table.TotalRow![5]);
-            Assert.Equal("65.000", model.Table.TotalRow![6]);
-            Assert.Equal("50.000", model.Table.TotalRow![7]);
-            Assert.Equal("-15.000", model.Table.TotalRow![8]);
+            Assert.Equal("65.000", model.Table.TotalRow![5]);
+            Assert.Equal("50.000", model.Table.TotalRow![6]);
+            Assert.Equal("-15.000", model.Table.TotalRow![7]);
         }
 
         [Fact]
@@ -754,9 +751,8 @@ namespace TexasAccountsPortal.UnitTests
             // Opening row + 1 matching row (Visa TXSVISA001)
             Assert.Equal(2, model.Table.Rows.Count);
             Assert.Equal("Visa TXSVISA001", model.Table.Rows[1][2]);
-            Assert.Equal("+10.000", model.Table.Rows[1][8]);
-            Assert.Equal("12.500", model.Table.TotalRow![5]);
-            Assert.Equal("40.000", model.Table.TotalRow![6]);
+            Assert.Equal("+10.000", model.Table.Rows[1][7]);
+            Assert.Equal("40.000", model.Table.TotalRow![5]);
 
             var doc = new GenericDocumentPdfDocument(model, System.IO.Path.GetTempPath());
             var pdfBytes = doc.GeneratePdf();
