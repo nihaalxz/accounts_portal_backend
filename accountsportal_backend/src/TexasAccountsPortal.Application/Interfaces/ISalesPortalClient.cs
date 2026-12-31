@@ -58,7 +58,11 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<PagedResponse<HeadSummaryResponse>> GetSalesmanHeadsAsync(long salesmanId, string? search, int page, int pageSize, CancellationToken ct = default);
 
         Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
+        Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType, string? search, long? salesmanId, string? paymentStatus, System.DateTime? startDate, System.DateTime? endDate, string? dealStatus, CancellationToken ct = default)
+            => GetOpenDealsAsync(page, pageSize, serviceType, search, salesmanId, paymentStatus, startDate, endDate, ct);
         Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, System.DateTime? startDate = null, System.DateTime? endDate = null, CancellationToken ct = default);
+        Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType, string? search, long? salesmanId, string? paymentStatus, System.DateTime? startDate, System.DateTime? endDate, string? dealStatus, CancellationToken ct = default)
+            => GetOpenDealsSummaryAsync(serviceType, search, salesmanId, paymentStatus, startDate, endDate, ct);
         Task<TexasAccountsPortal.Contracts.Reporting.OperationalBookingFinancialsSummaryResponse> GetBookingFinancialsSummaryAsync(System.DateTime? startDate = null, System.DateTime? endDate = null, string? dealStatus = null, long? salesmanId = null, CancellationToken ct = default);
 
         Task<System.Collections.Generic.IEnumerable<SalesmanResponse>> GetSalesmenAsync(CancellationToken ct);

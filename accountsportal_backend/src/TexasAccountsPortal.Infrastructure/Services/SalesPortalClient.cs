@@ -620,7 +620,10 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return $"{basePath}?{query}";
         }
 
-        public async Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+        public Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+            => GetOpenDealsAsync(page, pageSize, serviceType, search, salesmanId, paymentStatus, startDate, endDate, dealStatus: null, ct);
+
+        public async Task<PagedResponse<OpenDealEntryResponse>> GetOpenDealsAsync(int page, int pageSize, string? serviceType, string? search, long? salesmanId, string? paymentStatus, DateTime? startDate, DateTime? endDate, string? dealStatus, CancellationToken ct = default)
         {
             var url = $"api/internal/operations/open-deals?page={page}&pageSize={pageSize}";
             if (!string.IsNullOrWhiteSpace(serviceType)) url += $"&serviceType={Uri.EscapeDataString(serviceType)}";
@@ -629,10 +632,14 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (!string.IsNullOrWhiteSpace(paymentStatus)) url += $"&paymentStatus={Uri.EscapeDataString(paymentStatus)}";
             if (startDate.HasValue) url += $"&startDate={Uri.EscapeDataString(startDate.Value.ToString("o"))}";
             if (endDate.HasValue) url += $"&endDate={Uri.EscapeDataString(endDate.Value.ToString("o"))}";
+            if (!string.IsNullOrWhiteSpace(dealStatus)) url += $"&dealStatus={Uri.EscapeDataString(dealStatus)}";
             return await GetAsync<PagedResponse<OpenDealEntryResponse>>(url, ct) ?? PagedResponse<OpenDealEntryResponse>.Create(new List<OpenDealEntryResponse>(), 0, page, pageSize);
         }
 
-        public async Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+        public Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType = null, string? search = null, long? salesmanId = null, string? paymentStatus = null, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+            => GetOpenDealsSummaryAsync(serviceType, search, salesmanId, paymentStatus, startDate, endDate, dealStatus: null, ct);
+
+        public async Task<OpenDealsSummaryResponse> GetOpenDealsSummaryAsync(string? serviceType, string? search, long? salesmanId, string? paymentStatus, DateTime? startDate, DateTime? endDate, string? dealStatus, CancellationToken ct = default)
         {
             var url = "api/internal/operations/open-deals/summary";
             var query = new List<string>();
@@ -642,6 +649,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (!string.IsNullOrWhiteSpace(paymentStatus)) query.Add($"paymentStatus={Uri.EscapeDataString(paymentStatus)}");
             if (startDate.HasValue) query.Add($"startDate={Uri.EscapeDataString(startDate.Value.ToString("o"))}");
             if (endDate.HasValue) query.Add($"endDate={Uri.EscapeDataString(endDate.Value.ToString("o"))}");
+            if (!string.IsNullOrWhiteSpace(dealStatus)) query.Add($"dealStatus={Uri.EscapeDataString(dealStatus)}");
             if (query.Count > 0) url += "?" + string.Join("&", query);
             return await GetAsync<OpenDealsSummaryResponse>(url, ct) ?? new OpenDealsSummaryResponse();
         }

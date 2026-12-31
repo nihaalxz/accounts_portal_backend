@@ -639,9 +639,10 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] string? paymentStatus = null,
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
+            [FromQuery] string? dealStatus = null,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetOpenDealsAsync(page, pageSize, serviceType, search, salesmanId, paymentStatus, startDate, endDate, ct);
+            var result = await _salesEntriesService.GetOpenDealsAsync(page, pageSize, serviceType, search, salesmanId, paymentStatus, startDate, endDate, dealStatus, ct);
             return Ok(result);
         }
 
@@ -654,9 +655,10 @@ namespace TexasAccountsPortal.Api.Controllers
             [FromQuery] string? paymentStatus = null,
             [FromQuery] DateTime? startDate = null,
             [FromQuery] DateTime? endDate = null,
+            [FromQuery] string? dealStatus = null,
             CancellationToken ct = default)
         {
-            var result = await _salesEntriesService.GetOpenDealsSummaryAsync(serviceType, search, salesmanId, paymentStatus, startDate, endDate, ct);
+            var result = await _salesEntriesService.GetOpenDealsSummaryAsync(serviceType, search, salesmanId, paymentStatus, startDate, endDate, dealStatus, ct);
             return Ok(result);
         }
 
