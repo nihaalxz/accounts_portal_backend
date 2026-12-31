@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Accounts;
+using TexasAccountsPortal.Contracts.Transactions;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 
@@ -19,11 +21,16 @@ namespace TexasAccountsPortal.Api.Controllers
     {
         private readonly IAccountsDbContext _dbContext;
         private readonly IFinancialPostingService _postingService;
+        private readonly ITreasuryStatementService _treasuryStatementService;
 
-        public AccountController(IAccountsDbContext dbContext, IFinancialPostingService postingService)
+        public AccountController(
+            IAccountsDbContext dbContext,
+            IFinancialPostingService postingService,
+            ITreasuryStatementService treasuryStatementService)
         {
             _dbContext = dbContext;
             _postingService = postingService;
+            _treasuryStatementService = treasuryStatementService;
         }
 
         [HttpGet]
@@ -47,6 +54,19 @@ namespace TexasAccountsPortal.Api.Controllers
                 .ToListAsync();
 
             return Ok(accounts);
+        }
+
+        [HttpGet("{id:long}/statement")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<TreasuryStatementResponse>> GetAccountStatement(long id, CancellationToken ct = default)
+        {
+            var statement = await _treasuryStatementService.GetAccountStatementAsync(id, ct);
+            if (statement == null)
+            {
+                return NotFound(new { Message = "Account not found." });
+            }
+
+            return Ok(statement);
         }
 
         [HttpPost]

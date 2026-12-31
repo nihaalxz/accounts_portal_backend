@@ -150,6 +150,7 @@ namespace TexasAccountsPortal.Infrastructure
             services.AddScoped<ILocalWalletService, LocalWalletService>();
             services.AddScoped<ISalesPortalWalletService, SalesPortalWalletService>();
             services.AddScoped<IFinancialTransactionService, FinancialTransactionService>();
+            services.AddScoped<ITreasuryStatementService, TreasuryStatementService>();
             services.AddScoped<ISettlementService, SettlementService>();
             services.AddScoped<ISettlementApprovalService, SettlementApprovalService>();
             services.AddScoped<IHeadDiscountService, HeadDiscountService>();

@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
 using TexasAccountsPortal.Contracts.Banks;
+using TexasAccountsPortal.Contracts.Transactions;
 using TexasAccountsPortal.Domain.Entities;
 
 namespace TexasAccountsPortal.Api.Controllers
@@ -17,10 +19,12 @@ namespace TexasAccountsPortal.Api.Controllers
     public class BankController : ApiControllerBase
     {
         private readonly IAccountsDbContext _dbContext;
+        private readonly ITreasuryStatementService _treasuryStatementService;
 
-        public BankController(IAccountsDbContext dbContext)
+        public BankController(IAccountsDbContext dbContext, ITreasuryStatementService treasuryStatementService)
         {
             _dbContext = dbContext;
+            _treasuryStatementService = treasuryStatementService;
         }
 
         [HttpGet]
@@ -43,6 +47,19 @@ namespace TexasAccountsPortal.Api.Controllers
                 .ToListAsync();
 
             return Ok(banks);
+        }
+
+        [HttpGet("{id:long}/statement")]
+        [Authorize(Policy = "RequireAccountant")]
+        public async Task<ActionResult<TreasuryStatementResponse>> GetBankStatement(long id, CancellationToken ct = default)
+        {
+            var statement = await _treasuryStatementService.GetBankStatementAsync(id, ct);
+            if (statement == null)
+            {
+                return NotFound(new { Message = "Bank not found." });
+            }
+
+            return Ok(statement);
         }
 
         [HttpPost]

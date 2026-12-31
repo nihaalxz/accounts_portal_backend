@@ -218,6 +218,7 @@ namespace TexasAccountsPortal.Api.Controllers
 
             var rawItems = await query
                 .OrderByDescending(t => t.CreatedAt)
+                .ThenByDescending(t => t.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync(ct);

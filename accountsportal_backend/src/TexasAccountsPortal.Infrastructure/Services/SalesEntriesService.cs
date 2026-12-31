@@ -2252,11 +2252,20 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 throw new ArgumentException("Status cannot be empty.");
             }
 
+            var (isClosed, processingStatus) = await GetBookingDealStateAsync(serviceType, id, ct);
+            var normProc = (processingStatus ?? string.Empty).Trim().ToLowerInvariant().Replace('_', ' ');
+
+            // Never allow unlocking or reopening a Deal Cancelled booking
+            var isClosingRequest = cleanStatus == "completed" || cleanStatus == "closed" || cleanStatus == "deal_closed" || cleanStatus == "locked"
+                || cleanStatus == "deal cancelled" || cleanStatus == "deal_cancelled";
+            if (!isClosingRequest && normProc == "deal cancelled")
+            {
+                throw new InvalidOperationException("Cannot unlock a deal-cancelled booking.");
+            }
+
             // If attempting to unlock a closed deal, require master_accountant
-            var isClosingRequest = cleanStatus == "completed" || cleanStatus == "closed" || cleanStatus == "deal_closed" || cleanStatus == "locked";
             if (!isClosingRequest && !isMasterAccountant)
             {
-                var isClosed = await GetBookingIsDealClosedAsync(serviceType, id, ct);
                 if (isClosed)
                 {
                     throw new InvalidOperationException("Only Master Accountants have permission to unlock a closed deal.");
@@ -2463,25 +2472,69 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return await _salesPortalClient.CompleteOperatorVisaWorkAsync(id, currentUserId, ct);
         }
 
-        private async Task<bool> GetBookingIsDealClosedAsync(string serviceType, long id, CancellationToken ct)
+        private async Task<(bool IsDealClosed, string? ProcessingStatus)> GetBookingDealStateAsync(string serviceType, long id, CancellationToken ct)
         {
             try
             {
-                return serviceType.ToLower() switch
+                switch (serviceType.ToLower())
                 {
-                    "flight_booking" or "flights" => (await _salesPortalClient.GetFlightBookingByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "hotel_booking" or "hotels" => (await _salesPortalClient.GetHotelBookingByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "holiday_package" or "holiday-packages" or "holiday" => (await _salesPortalClient.GetHolidayPackageByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "vfs_appointment" or "vfs-appointments" or "vfs" => (await _salesPortalClient.GetVfsAppointmentByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "transportation" or "transportations" or "transport" => (await _salesPortalClient.GetTransportationByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "other_service" or "other-services" or "other" => (await _salesPortalClient.GetOtherServiceByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    "visa_application" or "visa" or "visas" => (await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct))?.IsDealClosed ?? false,
-                    _ => false
-                };
+                    case "flight_booking":
+                    case "flights":
+                    case "flight":
+                    {
+                        var b = await _salesPortalClient.GetFlightBookingByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "hotel_booking":
+                    case "hotels":
+                    case "hotel":
+                    {
+                        var b = await _salesPortalClient.GetHotelBookingByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "holiday_package":
+                    case "holiday-packages":
+                    case "holiday":
+                    case "holidays":
+                    {
+                        var b = await _salesPortalClient.GetHolidayPackageByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "vfs_appointment":
+                    case "vfs-appointments":
+                    case "vfs":
+                    {
+                        var b = await _salesPortalClient.GetVfsAppointmentByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "transportation":
+                    case "transportations":
+                    case "transport":
+                    {
+                        var b = await _salesPortalClient.GetTransportationByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "other_service":
+                    case "other-services":
+                    case "other":
+                    {
+                        var b = await _salesPortalClient.GetOtherServiceByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    case "visa_application":
+                    case "visa":
+                    case "visas":
+                    {
+                        var b = await _salesPortalClient.GetVisaApplicationByIdAsync(id, ct);
+                        return b == null ? (false, null) : (b.IsDealClosed, b.ProcessingStatus);
+                    }
+                    default:
+                        return (false, null);
+                }
             }
             catch
             {
-                return false;
+                return (false, null);
             }
         }
 
