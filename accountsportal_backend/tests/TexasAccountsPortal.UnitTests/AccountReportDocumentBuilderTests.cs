@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuestPDF.Fluent;
+using QuestPDF.Infrastructure;
 using TexasAccountsPortal.Application.Features.Documents.Builders;
 using TexasAccountsPortal.Application.Features.Documents.Models;
 using TexasAccountsPortal.Application.Interfaces;
@@ -11,6 +13,7 @@ using TexasAccountsPortal.Contracts.SalesEntries;
 using TexasAccountsPortal.Domain.Entities;
 using TexasAccountsPortal.Domain.Enums;
 using TexasAccountsPortal.Infrastructure.Data;
+using TexasAccountsPortal.Infrastructure.Pdf;
 using Xunit;
 
 namespace TexasAccountsPortal.UnitTests
@@ -34,11 +37,11 @@ namespace TexasAccountsPortal.UnitTests
         public Task<SalesEntryDetailResponse<OtherServiceDetailResponse>?> GetOtherServiceByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
         public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PagedResponse<HeadSummaryResponse>> GetHeadsAsync(int page, int pageSize, string? search, string? type, long? salesmanId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<HeadDetailResponse?> GetHeadByIdAsync(long id, string? type = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public virtual Task<HeadDetailResponse?> GetHeadByIdAsync(long id, string? type = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<HeadDetailResponse?> UpdateHeadAsync(long id, UpdateHeadRequest request, long currentUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<HeadSummaryStatsResponse> GetHeadsSummaryAsync(long? salesmanId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> DeleteHeadAsync(long id, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<PagedResponse<HeadLedgerEntryResponse>> GetHeadLedgerAsync(long headId, string? type = null, int page = 1, int pageSize = 20, CancellationToken ct = default) => throw new NotImplementedException();
+        public virtual Task<PagedResponse<HeadLedgerEntryResponse>> GetHeadLedgerAsync(long headId, string? type = null, int page = 1, int pageSize = 20, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<PagedResponse<LeadSummaryResponse>> GetLeadsAsync(int page, int pageSize, string? status, string? search, CancellationToken ct) => throw new NotImplementedException();
         public Task<LeadDetailResponse?> GetLeadByIdAsync(long id, CancellationToken ct) => throw new NotImplementedException();
         public Task<PagedResponse<ReceiptSummaryResponse>> GetReceiptsAsync(int page, int pageSize, string? search, DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default) => throw new NotImplementedException();
@@ -612,6 +615,152 @@ namespace TexasAccountsPortal.UnitTests
             Assert.Equal("-", model.Table.Rows[4][5]);
             Assert.Equal("21.790", model.Table.Rows[4][6]);
             Assert.Equal("-55.000", model.Table.Rows[4][7]);
+        }
+
+        private sealed class SalesLedgerStubService : FakeSalesEntriesService
+        {
+            private readonly HeadDetailResponse _head;
+            private readonly List<HeadLedgerEntryResponse> _entries;
+
+            public SalesLedgerStubService(HeadDetailResponse head, List<HeadLedgerEntryResponse> entries)
+            {
+                _head = head;
+                _entries = entries;
+            }
+
+            public override Task<HeadDetailResponse?> GetHeadByIdAsync(long id, string? type = null, CancellationToken ct = default)
+                => Task.FromResult<HeadDetailResponse?>(_head);
+
+            public override Task<PagedResponse<HeadLedgerEntryResponse>> GetHeadLedgerAsync(long headId, string? type = null, int page = 1, int pageSize = 20, CancellationToken ct = default)
+                => Task.FromResult(PagedResponse<HeadLedgerEntryResponse>.Create(_entries, _entries.Count, page, pageSize));
+        }
+
+        [Fact]
+        public async Task BuildAsync_SalesLedger_IncludesProcessStatusDealStatusAndSupplierCost_WithoutExtraKpiCards()
+        {
+            using var db = CreateInMemoryDb(Guid.NewGuid().ToString());
+            var head = new HeadDetailResponse(
+                42,
+                "Test",
+                "Customer",
+                "test@texas.com",
+                "12345678",
+                "Bahraini",
+                "customer",
+                "active",
+                -15.000m,
+                null,
+                new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
+                "ASHKAR K");
+
+            var entries = new List<HeadLedgerEntryResponse>
+            {
+                new(101, "deposit", "Receipt TXSRCPT001", 0m, 50.000m, 50.000m, new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc), "Cash"),
+                new(102, "visa", "Visa TXSVISA001", 40.000m, 0m, 10.000m, new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc), "Wallet", 102, "printed", false, "TXSVISA001", 12.500m),
+                new(103, "flight", "Flight TXSFLT002", 25.000m, 0m, -15.000m, new DateTime(2026, 12, 12, 9, 0, 0, DateTimeKind.Utc), "Wallet", 103, "success", true, "TXSFLT002", 18.000m)
+            };
+
+            var builder = new AccountReportDocumentBuilder(
+                db,
+                new SalesLedgerStubService(head, entries),
+                Options.Create(new DocumentOptions()),
+                null);
+
+            var model = await builder.BuildAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "sales-ledger",
+                EntityId = 42,
+                QueryParams = new Dictionary<string, string>()
+            }, CancellationToken.None);
+
+            Assert.NotNull(model);
+            Assert.True(model.IsLandscape);
+
+            // 9 columns: existing 6 + Process Status, Deal Status, Supplier Cost only (no Payment Method)
+            Assert.Equal(
+                new[] { "DATE", "TYPE", "REFERENCE NARRATION", "PROCESS STATUS", "DEAL STATUS", "SUPPLIER COST", "DEBIT (-)", "CREDIT (+)", "RUNNING BAL" },
+                model.Table.Columns.ConvertAll(c => c.Header));
+
+            // Existing 4 financial summary cards only (no extra operational KPI cards)
+            Assert.Equal(4, model.SummaryCards.Count);
+            Assert.Equal(
+                new[] { "Opening Balance", "Total Deposited / Paid (+)", "Total Invoiced / Charges (-)", "Wallet Balance" },
+                model.SummaryCards.ConvertAll(c => c.Label));
+
+            // Row 0 = Opening Balance, Rows 1..3 = ledger entries
+            Assert.Equal(4, model.Table.Rows.Count);
+            Assert.Equal("Printed", model.Table.Rows[2][3]);
+            Assert.Equal("Open Deal", model.Table.Rows[2][4]);
+            Assert.Equal("12.500", model.Table.Rows[2][5]);
+            Assert.Equal("+10.000", model.Table.Rows[2][8]);
+
+            Assert.Equal("Success", model.Table.Rows[3][3]);
+            Assert.Equal("Closed Deal", model.Table.Rows[3][4]);
+            Assert.Equal("18.000", model.Table.Rows[3][5]);
+            Assert.Equal("-15.000", model.Table.Rows[3][8]);
+
+            Assert.NotNull(model.Table.TotalRow);
+            Assert.Equal("30.500", model.Table.TotalRow![5]);
+            Assert.Equal("65.000", model.Table.TotalRow![6]);
+            Assert.Equal("50.000", model.Table.TotalRow![7]);
+            Assert.Equal("-15.000", model.Table.TotalRow![8]);
+        }
+
+        [Fact]
+        public async Task BuildAsync_SalesLedger_AppliesRowFiltersPreservingRunningBalance_AndRendersPdf()
+        {
+            QuestPDF.Settings.License = LicenseType.Community;
+            using var db = CreateInMemoryDb(Guid.NewGuid().ToString());
+            var head = new HeadDetailResponse(
+                42,
+                "Test",
+                "Customer",
+                "test@texas.com",
+                "12345678",
+                "Bahraini",
+                "customer",
+                "active",
+                -15.000m,
+                null,
+                new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc));
+
+            var entries = new List<HeadLedgerEntryResponse>
+            {
+                new(101, "deposit", "Receipt TXSRCPT001", 0m, 50.000m, 50.000m, new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc), "Cash"),
+                new(102, "visa", "Visa TXSVISA001", 40.000m, 0m, 10.000m, new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc), "Wallet", 102, "printed", false, "TXSVISA001", 12.500m),
+                new(103, "flight", "Flight TXSFLT002", 25.000m, 0m, -15.000m, new DateTime(2026, 12, 12, 9, 0, 0, DateTimeKind.Utc), "Wallet", 103, "success", true, "TXSFLT002", 18.000m)
+            };
+
+            var builder = new AccountReportDocumentBuilder(
+                db,
+                new SalesLedgerStubService(head, entries),
+                Options.Create(new DocumentOptions { LogoPath = "" }),
+                null);
+
+            var model = await builder.BuildAsync(new DocumentBuildArgs
+            {
+                Category = "report",
+                Type = "sales-ledger",
+                EntityId = 42,
+                QueryParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["dealStatus"] = "open",
+                    ["processingStatus"] = "printed"
+                }
+            }, CancellationToken.None);
+
+            Assert.NotNull(model);
+            // Opening row + 1 matching row (Visa TXSVISA001)
+            Assert.Equal(2, model.Table.Rows.Count);
+            Assert.Equal("Visa TXSVISA001", model.Table.Rows[1][2]);
+            Assert.Equal("+10.000", model.Table.Rows[1][8]);
+            Assert.Equal("12.500", model.Table.TotalRow![5]);
+            Assert.Equal("40.000", model.Table.TotalRow![6]);
+
+            var doc = new GenericDocumentPdfDocument(model, System.IO.Path.GetTempPath());
+            var pdfBytes = doc.GeneratePdf();
+            Assert.True(pdfBytes.Length > 500);
         }
     }
 }

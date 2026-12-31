@@ -26,7 +26,7 @@ public class GenericDocumentPdfDocument : IDocument
         container
             .Page(page =>
             {
-                page.Size(PageSizes.A4);
+                page.Size(_model.IsLandscape ? PageSizes.A4.Landscape() : PageSizes.A4);
                 page.Margin(18);
                 page.PageColor(Colors.White);
                 page.DefaultTextStyle(x => x.FontSize(8.5f).FontColor("#334155").FontFamily("Roboto"));

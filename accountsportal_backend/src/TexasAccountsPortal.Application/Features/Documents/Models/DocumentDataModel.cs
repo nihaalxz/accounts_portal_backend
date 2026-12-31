@@ -30,6 +30,7 @@ public class DocumentDataModel
     public string? SalesmanNameOrEmail { get; set; }
     public string? PreparedBy { get; set; }
     public string? AccountantName { get; set; }
+    public bool IsLandscape { get; set; } = false;
 
     public DocumentOptions Options { get; set; } = new();
 }

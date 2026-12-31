@@ -899,6 +899,7 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
 
             string accountTypeLabel = head.Type?.Equals("agent", StringComparison.OrdinalIgnoreCase) == true ? "Agent Account" : "Customer Head";
 
+            model.IsLandscape = true;
             model.Title = "CUSTOMER ACCOUNT STATEMENT";
             model.Subtitle = $"Account: {head.FirstName} {head.LastName} ({accountTypeLabel})";
             model.CustomerName = $"{head.FirstName} {head.LastName}";
@@ -913,9 +914,25 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
 
             DateTime? start = q.TryGetValue("startDate", out var sStr) && DateTime.TryParse(sStr, out var sDt) ? sDt : null;
             DateTime? end = q.TryGetValue("endDate", out var eStr) && DateTime.TryParse(eStr, out var eDt) ? eDt : null;
+            string? serviceTypeFilter = q.TryGetValue("serviceType", out var stStr) && !string.IsNullOrWhiteSpace(stStr) && !string.Equals(stStr.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+                ? stStr.Trim().ToLowerInvariant()
+                : null;
+            string? processingStatusFilter = q.TryGetValue("processingStatus", out var psStr) && !string.IsNullOrWhiteSpace(psStr) && !string.Equals(psStr.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+                ? NormalizeLedgerProcessingStatus(psStr)
+                : null;
+            string? dealStatusFilter = q.TryGetValue("dealStatus", out var dsStr) && !string.IsNullOrWhiteSpace(dsStr) && !string.Equals(dsStr.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+                ? dsStr.Trim().ToLowerInvariant()
+                : null;
+            string? searchFilter = q.TryGetValue("search", out var qSearch) && !string.IsNullOrWhiteSpace(qSearch)
+                ? qSearch.Trim()
+                : null;
 
             if (start.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("From Date", start.Value.ToString("dd/MM/yyyy")));
             if (end.HasValue) model.ActiveFilters.Add(new KeyValuePair<string, string>("To Date", end.Value.ToString("dd/MM/yyyy")));
+            if (!string.IsNullOrWhiteSpace(serviceTypeFilter)) model.ActiveFilters.Add(new KeyValuePair<string, string>("Entry Type", FormatLedgerLabel(serviceTypeFilter)));
+            if (!string.IsNullOrWhiteSpace(processingStatusFilter)) model.ActiveFilters.Add(new KeyValuePair<string, string>("Process Status", FormatLedgerLabel(processingStatusFilter)));
+            if (!string.IsNullOrWhiteSpace(dealStatusFilter)) model.ActiveFilters.Add(new KeyValuePair<string, string>("Deal Status", dealStatusFilter == "closed" ? "Closed Deal" : dealStatusFilter == "open" ? "Open Deal" : FormatLedgerLabel(dealStatusFilter)));
+            if (!string.IsNullOrWhiteSpace(searchFilter)) model.ActiveFilters.Add(new KeyValuePair<string, string>("Search", searchFilter));
 
             var ledgerRes = await _salesEntriesService.GetHeadLedgerAsync(headId, headType, 1, 10000, ct);
             var rawItems = ledgerRes?.Items ?? new List<TexasAccountsPortal.Contracts.SalesEntries.HeadLedgerEntryResponse>();
@@ -960,6 +977,36 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
 
             static string FormatSignedBalance(decimal val) => val > 0 ? $"+{val:0.000}" : val < 0 ? $"{val:0.000}" : "0.000";
 
+            static string NormalizeLedgerProcessingStatus(string? status) =>
+                string.Join(" ", (status ?? string.Empty).Trim().ToLowerInvariant()
+                    .Replace("_", " ").Replace("-", " ")
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+            static string FormatLedgerLabel(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return "-";
+                var normalized = raw.Trim().Replace("_", " ").Replace("-", " ");
+                return System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(normalized.ToLowerInvariant());
+            }
+
+            static string NormalizeServiceCategory(string? rawType)
+            {
+                var t = (rawType ?? string.Empty).Trim().ToLowerInvariant();
+                return t switch
+                {
+                    "visa" or "visas" or "visa_application" or "visa_application_payable_adjustment" => "visa",
+                    "flight" or "flights" or "flight_booking" => "flight",
+                    "hotel" or "hotels" or "hotel_booking" => "hotel",
+                    "vfs" or "vfs_appointment" => "vfs",
+                    "holiday" or "holidays" or "holiday_package" => "holiday",
+                    "transport" or "transportation" => "transport",
+                    "other" or "otherservice" or "other_service" or "other-services" or "otherservices" => "other",
+                    "receipt" or "receipts" or "deposit" or "wallet_deposit" or "credit_settlement" or "accounts_receipt" or "accounts-receipt" or "client_receipt" or "general_receipt" or "payment" => "receipt",
+                    "discount" or "head_discount" => "discount",
+                    _ => "other_ledger"
+                };
+            }
+
             // Calculate opening balance prior to startDate using wallet convention (Credit increases, Debit decreases)
             decimal openingBalance = 0m;
             if (start.HasValue)
@@ -977,12 +1024,15 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
 
             model.Table.Columns = new List<DocumentColumn>
             {
-                new() { Header = "DATE", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Center },
+                new() { Header = "DATE", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Center },
                 new() { Header = "TYPE", RelativeWidth = 1.0f, IsMonoFont = true },
-                new() { Header = "REFERENCE NARRATION", RelativeWidth = 3.4f, IsBold = true },
-                new() { Header = "DEBIT (-)", RelativeWidth = 1.2f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#dc2626" },
-                new() { Header = "CREDIT (+)", RelativeWidth = 1.2f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#059669" },
-                new() { Header = "RUNNING BAL", RelativeWidth = 1.3f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#1b2559" }
+                new() { Header = "REFERENCE NARRATION", RelativeWidth = 2.8f, IsBold = true },
+                new() { Header = "PROCESS STATUS", RelativeWidth = 1.2f, Alignment = ColumnAlignment.Center },
+                new() { Header = "DEAL STATUS", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Center },
+                new() { Header = "SUPPLIER COST", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#d97706" },
+                new() { Header = "DEBIT (-)", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#dc2626" },
+                new() { Header = "CREDIT (+)", RelativeWidth = 1.0f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#059669" },
+                new() { Header = "RUNNING BAL", RelativeWidth = 1.1f, Alignment = ColumnAlignment.Right, IsBold = true, CustomColor = "#1b2559" }
             };
 
             // Opening Balance Row
@@ -994,11 +1044,15 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 "OPENING BALANCE - Balance Brought Forward",
                 "-",
                 "-",
+                "-",
+                "-",
+                "-",
                 FormatSignedBalance(runningBal)
             });
 
             decimal periodDebits = 0m;
             decimal periodCredits = 0m;
+            var entriesWithBalance = new List<(TexasAccountsPortal.Contracts.SalesEntries.HeadLedgerEntryResponse Item, decimal RunningBalance)>(periodItems.Count);
 
             foreach (var item in periodItems)
             {
@@ -1007,29 +1061,87 @@ public class AccountReportDocumentBuilder : IDocumentBuilder
                 runningBal += (credit - debit);
                 periodDebits += debit;
                 periodCredits += credit;
+                entriesWithBalance.Add((item, runningBal));
+            }
+
+            var filteredEntries = entriesWithBalance.Where(x =>
+            {
+                var item = x.Item;
+                if (!string.IsNullOrWhiteSpace(serviceTypeFilter) && NormalizeServiceCategory(item.Type) != serviceTypeFilter)
+                    return false;
+                if (!string.IsNullOrWhiteSpace(processingStatusFilter) && NormalizeLedgerProcessingStatus(item.ProcessingStatus) != processingStatusFilter)
+                    return false;
+                if (dealStatusFilter == "open" && item.IsDealClosed != false)
+                    return false;
+                if (dealStatusFilter == "closed" && item.IsDealClosed != true)
+                    return false;
+                if (!string.IsNullOrWhiteSpace(searchFilter))
+                {
+                    var dealLabel = item.IsDealClosed == true ? "closed deal" : item.IsDealClosed == false ? "open deal" : string.Empty;
+                    bool matchesSearch =
+                        (!string.IsNullOrWhiteSpace(item.Type) && item.Type.Contains(searchFilter, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(item.Description) && item.Description.Contains(searchFilter, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(item.ProcessingStatus) && item.ProcessingStatus.Contains(searchFilter, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(dealLabel) && dealLabel.Contains(searchFilter, StringComparison.OrdinalIgnoreCase));
+                    if (!matchesSearch) return false;
+                }
+                return true;
+            }).ToList();
+
+            decimal displayDebits = 0m;
+            decimal displayCredits = 0m;
+            decimal displaySupplierCost = 0m;
+
+            foreach (var (item, rowRunningBal) in filteredEntries)
+            {
+                decimal debit = item.Debit;
+                decimal credit = item.Credit;
+                decimal supplierCost = item.ApprovedSupplierCost ?? 0m;
+                displayDebits += debit;
+                displayCredits += credit;
+                displaySupplierCost += supplierCost;
+
+                string processLabel = !string.IsNullOrWhiteSpace(item.ProcessingStatus)
+                    ? FormatLedgerLabel(item.ProcessingStatus)
+                    : "-";
+                string dealLabel = item.IsDealClosed switch
+                {
+                    true => "Closed Deal",
+                    false => "Open Deal",
+                    _ => "-"
+                };
+                string supplierCostStr = item.ApprovedSupplierCost.HasValue
+                    ? item.ApprovedSupplierCost.Value.ToString("0.000")
+                    : "-";
 
                 model.Table.Rows.Add(new List<string>
                 {
                     item.CreatedAt.ToString("dd/MM/yyyy"),
                     item.Type ?? "ENTRY",
                     item.Description ?? "Statement Entry",
+                    processLabel,
+                    dealLabel,
+                    supplierCostStr,
                     debit > 0 ? debit.ToString("0.000") : "-",
                     credit > 0 ? credit.ToString("0.000") : "-",
-                    FormatSignedBalance(runningBal)
+                    FormatSignedBalance(rowRunningBal)
                 });
             }
 
             model.Table.TotalRow = new List<string>
             {
                 "TOTALS",
-                $"{periodItems.Count} Entries",
+                $"{filteredEntries.Count} Entries",
                 "Total Movements",
-                periodDebits.ToString("0.000"),
-                periodCredits.ToString("0.000"),
+                "-",
+                "-",
+                displaySupplierCost.ToString("0.000"),
+                displayDebits.ToString("0.000"),
+                displayCredits.ToString("0.000"),
                 FormatSignedBalance(runningBal)
             };
 
-            // Summary Cards matching wallet convention
+            // Summary Cards matching wallet convention (existing 4 financial KPI cards only)
             string clientStatus = runningBal > 0 ? "Prepaid funds held" : runningBal < 0 ? "Outstanding balance owed to Texas" : "Settled";
             string highlightColor = runningBal >= 0 ? "#059669" : "#dc2626";
             string displayBalance = FormatSignedBalance(runningBal) + " BHD";
