@@ -686,10 +686,36 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var matchedHeadDiscountIds = new HashSet<long>();
             try
             {
-                var salesPortalLedger = await _salesPortalClient.GetHeadLedgerAsync(headId, type, 1, 5000, ct);
-                if (salesPortalLedger?.Items != null)
+                const int spPageSize = 5000;
+                var spPage = 1;
+                var allSalesPortalItems = new List<HeadLedgerEntryResponse>();
+                int spTotalCount = 0;
+
+                while (true)
                 {
-                    foreach (var item in salesPortalLedger.Items)
+                    var salesPortalLedger = await _salesPortalClient.GetHeadLedgerAsync(headId, type, spPage, spPageSize, ct);
+                    var spItems = salesPortalLedger?.Items;
+                    if (spItems == null || spItems.Count == 0)
+                    {
+                        break;
+                    }
+
+                    if (spPage == 1)
+                    {
+                        spTotalCount = salesPortalLedger!.TotalCount;
+                    }
+
+                    allSalesPortalItems.AddRange(spItems);
+                    if (allSalesPortalItems.Count >= spTotalCount || spItems.Count < spPageSize)
+                    {
+                        break;
+                    }
+                    spPage++;
+                }
+
+                if (allSalesPortalItems.Count > 0)
+                {
+                    foreach (var item in allSalesPortalItems)
                     {
                         // Skip sales portal entries that mirror Journal Transfers to prevent duplicate ledger postings
                         if (item.Description != null && (
