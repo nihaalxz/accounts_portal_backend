@@ -433,90 +433,30 @@ namespace TexasAccountsPortal.Api.Controllers
             if (string.IsNullOrWhiteSpace(externalReference))
                 return BadRequest(new { Message = "ExternalReference is required." });
 
-            var sType = serviceType?.Trim();
-            var parsedRefType = TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(sType);
+            var helperSummary = await Infrastructure.Services.BookingReturnQueryHelper.GetBookingSupplierPaymentsSummaryAsync(
+                _dbContext, _salesPortalClient, serviceType, externalReference);
 
-            var refSet = BuildCandidateRefSet(sType, externalReference);
-            var refList = refSet.ToList();
-
-            var filteredPayments = await _dbContext.SupplierPayments
-                .AsNoTracking()
-                .Where(p => p.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Approved &&
-                            ((p.ExternalReference != null && refList.Contains(p.ExternalReference)) ||
-                             (p.ReferenceNumber != null && refList.Contains(p.ReferenceNumber))))
-                .OrderBy(p => p.ApprovedAt ?? p.CreatedAt)
-                .ToListAsync();
-
-            if (parsedRefType.HasValue)
-            {
-                filteredPayments = filteredPayments.Where(p =>
-                    string.IsNullOrWhiteSpace(p.ServiceType) ||
-                    string.Equals(p.ServiceType, sType, StringComparison.OrdinalIgnoreCase) ||
-                    TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(p.ServiceType) == parsedRefType.Value
-                ).ToList();
-            }
-
-            var filteredPRs = await _dbContext.PurchaseReturns
-                .AsNoTracking()
-                .Where(p => p.Status == TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Approved &&
-                            ((p.OriginalPurchaseReference != null && refList.Contains(p.OriginalPurchaseReference)) ||
-                             (p.ExternalReference != null && refList.Contains(p.ExternalReference))))
-                .ToListAsync();
-
-            if (parsedRefType.HasValue)
-            {
-                filteredPRs = filteredPRs.Where(p =>
-                    string.IsNullOrWhiteSpace(p.ServiceType) ||
-                    string.Equals(p.ServiceType, sType, StringComparison.OrdinalIgnoreCase) ||
-                    TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(p.ServiceType) == parsedRefType.Value
-                ).ToList();
-            }
-
-            var paymentsSum = filteredPayments.Sum(p => p.Amount);
-            var prSum = filteredPRs.Sum(p => p.Amount);
-            var netApprovedTotal = Math.Max(0m, paymentsSum - prSum);
-
-            var approvedPayments = filteredPayments.Select(p => new ApprovedSupplierPaymentItem(
+            var approvedPayments = helperSummary.Payments.Select(p => new ApprovedSupplierPaymentItem(
                 p.Id,
                 p.Amount,
-                p.ReferenceNumber,
+                p.Reference,
                 p.Description,
-                "Approved",
+                p.Status,
                 p.ApprovedAt
             )).ToList();
 
             var summary = new BookingSupplierPaymentSummary(
-                serviceType,
-                externalReference,
-                netApprovedTotal,
+                helperSummary.ServiceType,
+                helperSummary.ExternalReference,
+                helperSummary.ApprovedTotal,
                 approvedPayments
             );
 
             return Ok(summary);
         }
 
-        private static System.Collections.Generic.HashSet<string> BuildCandidateRefSet(string? serviceType, string externalReference)
-            => TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.BuildBookingCandidateRefs(serviceType, externalReference);
-
         private async Task<System.Collections.Generic.HashSet<string>> ResolveRefSetAsync(string? serviceType, string externalReference)
-        {
-            var set = BuildCandidateRefSet(serviceType, externalReference);
-
-            try
-            {
-                var docDict = await _salesPortalClient.GetBatchDocumentNumbersAsync(new System.Collections.Generic.List<(string, string)> { (serviceType ?? "", externalReference) });
-                if (docDict != null)
-                {
-                    foreach (var kvp in docDict)
-                    {
-                        if (!string.IsNullOrWhiteSpace(kvp.Value)) set.Add(kvp.Value);
-                    }
-                }
-            }
-            catch { }
-
-            return set;
-        }
+            => await Infrastructure.Services.BookingReturnQueryHelper.ResolveRefSetAsync(_salesPortalClient, serviceType, externalReference);
 
         private static bool IsRefMatch(string? r1, string? r2)
         {
@@ -867,116 +807,15 @@ namespace TexasAccountsPortal.Api.Controllers
         [HttpGet("sales-returns/check")]
         public async Task<IActionResult> CheckSalesReturn([FromQuery] string serviceType, [FromQuery] string serviceId)
         {
-            if (string.IsNullOrWhiteSpace(serviceId))
-                return Ok(new { HasSalesReturn = false, SalesReturnAmount = (decimal?)null, HasPurchaseReturn = false, PurchaseReturnAmount = (decimal?)null });
+            var result = await Infrastructure.Services.BookingReturnQueryHelper.CheckReturnsAsync(
+                _dbContext, _salesPortalClient, serviceType, serviceId);
 
-            var sId = serviceId.Trim();
-            var st = (serviceType ?? "").Trim().ToLowerInvariant();
-
-            var refSet = BuildCandidateRefSet(st, sId);
-            var refList = refSet.ToList();
-
-            var parsedRefType = TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(st);
-
-            bool hasSalesReturn = false;
-            decimal? salesReturnAmount = null;
-
-            var salesReturnList = await _dbContext.SalesReturns.AsNoTracking()
-                .Where(r => r.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
-                            ((r.OriginalSaleReference != null && refList.Contains(r.OriginalSaleReference)) ||
-                             (r.ExternalReference != null && refList.Contains(r.ExternalReference))))
-                .ToListAsync();
-
-            if (parsedRefType.HasValue)
+            return Ok(new
             {
-                salesReturnList = salesReturnList.Where(r =>
-                    string.IsNullOrWhiteSpace(r.ServiceType) ||
-                    string.Equals(r.ServiceType, st, StringComparison.OrdinalIgnoreCase) ||
-                    TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(r.ServiceType) == parsedRefType.Value
-                ).ToList();
-            }
-
-            var salesReturn = salesReturnList.FirstOrDefault();
-
-            if (salesReturn != null)
-            {
-                hasSalesReturn = true;
-                salesReturnAmount = salesReturn.Amount;
-            }
-            else
-            {
-                var txReturnList = await _dbContext.Transactions.AsNoTracking()
-                    .Where(t => t.TransactionType == TexasAccountsPortal.Domain.Enums.FinancialTransactionType.SalesReturn &&
-                                t.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
-                                (t.ReferenceId == sId || (t.ReferenceId != null && refList.Contains(t.ReferenceId))))
-                    .ToListAsync();
-
-                if (parsedRefType.HasValue)
-                {
-                    txReturnList = txReturnList.Where(t =>
-                        !t.ReferenceType.HasValue ||
-                        t.ReferenceType.Value == parsedRefType.Value
-                    ).ToList();
-                }
-
-                var txReturn = txReturnList.FirstOrDefault();
-
-                if (txReturn != null)
-                {
-                    hasSalesReturn = true;
-                    salesReturnAmount = txReturn.Amount;
-                }
-            }
-
-            bool hasPurchaseReturn = false;
-            decimal? purchaseReturnAmount = null;
-
-            var prList = await _dbContext.PurchaseReturns.AsNoTracking()
-                .Where(p => p.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
-                            ((p.OriginalPurchaseReference != null && refList.Contains(p.OriginalPurchaseReference)) ||
-                             (p.ExternalReference != null && refList.Contains(p.ExternalReference))))
-                .ToListAsync();
-
-            if (parsedRefType.HasValue)
-            {
-                prList = prList.Where(p =>
-                    string.IsNullOrWhiteSpace(p.ServiceType) ||
-                    string.Equals(p.ServiceType, st, StringComparison.OrdinalIgnoreCase) ||
-                    TexasAccountsPortal.Domain.Services.TransactionReferenceTypeParser.Normalize(p.ServiceType) == parsedRefType.Value
-                ).ToList();
-            }
-
-            if (prList.Count > 0)
-            {
-                hasPurchaseReturn = true;
-                purchaseReturnAmount = prList.Sum(p => p.Amount);
-            }
-
-            var txPrList = await _dbContext.Transactions.AsNoTracking()
-                .Where(t => t.TransactionType == TexasAccountsPortal.Domain.Enums.FinancialTransactionType.PurchaseReturn &&
-                            t.Status != TexasAccountsPortal.Domain.Enums.FinancialTransactionStatus.Rejected &&
-                            (t.ReferenceId == sId || (t.ReferenceId != null && refList.Contains(t.ReferenceId))))
-                .ToListAsync();
-
-            if (parsedRefType.HasValue)
-            {
-                txPrList = txPrList.Where(t =>
-                    !t.ReferenceType.HasValue ||
-                    t.ReferenceType.Value == parsedRefType.Value
-                ).ToList();
-            }
-
-            if (txPrList.Count > 0)
-            {
-                hasPurchaseReturn = true;
-                purchaseReturnAmount = (purchaseReturnAmount ?? 0m) + txPrList.Sum(t => t.Amount);
-            }
-
-            return Ok(new { 
-                HasSalesReturn = hasSalesReturn, 
-                SalesReturnAmount = salesReturnAmount,
-                HasPurchaseReturn = hasPurchaseReturn,
-                PurchaseReturnAmount = purchaseReturnAmount
+                result.HasSalesReturn,
+                result.SalesReturnAmount,
+                result.HasPurchaseReturn,
+                result.PurchaseReturnAmount
             });
         }
 

@@ -34,7 +34,8 @@ namespace TexasAccountsPortal.Contracts.PurchaseReturns
         string? CorrelationId,
         DateTime CreatedAt,
         DateTime UpdatedAt,
-        string? RowVersion
+        string? RowVersion,
+        string? ServiceType = null
     );
 
     public record RejectPurchaseReturnRequest(string? Reason);

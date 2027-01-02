@@ -113,6 +113,8 @@ namespace TexasAccountsPortal.Application.Interfaces
         Task<TexasAccountsPortal.Contracts.Disputes.DisputesDashboardResponse> GetDisputesDashboardAsync(CancellationToken ct);
         Task<TexasAccountsPortal.Contracts.Disputes.DisputeResponse?> SubmitDisputeDecisionAsync(long id, TexasAccountsPortal.Contracts.Disputes.DisputeDecisionRequest request, string resolvedBy, CancellationToken ct);
         Task<System.Collections.Generic.Dictionary<string, string>> GetBatchDocumentNumbersAsync(System.Collections.Generic.List<(string ServiceType, string ExternalReference)> items, CancellationToken ct = default);
+        Task<(string? BookingId, string? DocumentNumber)> ResolveBookingRefAsync(string? serviceType, string externalReference, CancellationToken ct = default)
+            => Task.FromResult<(string? BookingId, string? DocumentNumber)>((null, null));
         Task NotifySupplierPaymentApprovedAsync(string? serviceType, string? externalReference, CancellationToken cancellationToken = default);
         Task NotifySupplierPaymentCancelledAsync(long paymentId, string? serviceType, string? externalReference, string? reason = null, CancellationToken cancellationToken = default)
             => Task.CompletedTask;

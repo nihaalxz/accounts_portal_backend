@@ -406,13 +406,21 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         // ─── Purchase Return Approvals ───
 
-        public async Task<PurchaseReturnResponse> ApprovePurchaseReturnAsync(
+        public Task<PurchaseReturnResponse> ApprovePurchaseReturnAsync(
             long returnId,
             long approvedBy,
             string? clientRowVersion,
             CancellationToken cancellationToken)
+            => ApprovePurchaseReturnAsync(returnId, approvedBy, clientRowVersion, notifySalesPortal: true, cancellationToken);
+
+        public async Task<PurchaseReturnResponse> ApprovePurchaseReturnAsync(
+            long returnId,
+            long approvedBy,
+            string? clientRowVersion,
+            bool notifySalesPortal,
+            CancellationToken cancellationToken)
         {
-            return await _executor.ExecuteInTransactionAsync(async (ct) =>
+            var response = await _executor.ExecuteInTransactionAsync(async (ct) =>
             {
                 var purchaseReturn = await _dbContext.PurchaseReturns.FirstOrDefaultAsync(p => p.Id == returnId, ct);
                 if (purchaseReturn == null)
@@ -545,6 +553,13 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 // Sync updated Net Supplier Cost (Total Payments - Total Purchase Returns) to Sales Portal
                 return MapToPurchaseResponse(purchaseReturn);
             }, cancellationToken);
+
+            if (notifySalesPortal && !_executor.HasActiveTransaction)
+            {
+                await NotifySupplierPaymentApprovedSafelyAsync(_salesPortalClient, response.ServiceType, response.OriginalPurchaseReference, returnId, nameof(SettlementApprovalService));
+            }
+
+            return response;
         }
 
         public async Task<PurchaseReturnResponse> RejectPurchaseReturnAsync(
@@ -583,10 +598,18 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
         // ─── Sales Return Approvals ───
 
+        public Task<SalesReturnResponse> ApproveSalesReturnAsync(
+            long returnId,
+            long approvedBy,
+            string? clientRowVersion,
+            CancellationToken cancellationToken)
+            => ApproveSalesReturnAsync(returnId, approvedBy, clientRowVersion, notifySalesPortal: true, cancellationToken);
+
         public async Task<SalesReturnResponse> ApproveSalesReturnAsync(
             long returnId,
             long approvedBy,
             string? clientRowVersion,
+            bool notifySalesPortal,
             CancellationToken cancellationToken)
         {
             var pendingReturn = await _dbContext.SalesReturns.AsNoTracking().FirstOrDefaultAsync(s => s.Id == returnId, cancellationToken);
@@ -597,7 +620,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             if (saleAmount <= 0)
                 throw new InvalidOperationException("Sales Return Forbidden: Could not retrieve sale details, or selling price is zero.");
 
-            return await _executor.ExecuteInTransactionAsync(async (ct) =>
+            var response = await _executor.ExecuteInTransactionAsync(async (ct) =>
             {
                 var salesReturn = await _dbContext.SalesReturns.FirstOrDefaultAsync(s => s.Id == returnId, ct);
                 if (salesReturn == null)
@@ -751,6 +774,13 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 await _dbContext.SaveChangesAsync(ct);
                 return MapToSalesResponse(salesReturn);
             }, cancellationToken);
+
+            if (notifySalesPortal && !_executor.HasActiveTransaction)
+            {
+                await NotifySupplierPaymentApprovedSafelyAsync(_salesPortalClient, response.ServiceType, response.OriginalSaleReference, returnId, nameof(SettlementApprovalService));
+            }
+
+            return response;
         }
 
         public async Task<SalesReturnResponse> RejectSalesReturnAsync(
@@ -961,7 +991,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 r.CorrelationId,
                 r.CreatedAt,
                 r.UpdatedAt,
-                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null
+                r.RowVersion != null ? Convert.ToBase64String(r.RowVersion) : null,
+                r.ServiceType
             );
         }
 
@@ -997,7 +1028,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 null,
                 effectiveSourceType,
                 r.SourceBankId,
-                r.SourceAccountId
+                r.SourceAccountId,
+                r.ServiceType
             );
         }
 

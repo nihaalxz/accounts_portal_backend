@@ -39,7 +39,8 @@ namespace TexasAccountsPortal.Contracts.SalesReturns
         string? RecipientName = null,
         string? SourceType = null,
         long? SourceBankId = null,
-        long? SourceAccountId = null
+        long? SourceAccountId = null,
+        string? ServiceType = null
     );
 
     public record RejectSalesReturnRequest(string? Reason);

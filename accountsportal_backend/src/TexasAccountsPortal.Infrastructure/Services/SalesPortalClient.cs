@@ -1060,6 +1060,33 @@ namespace TexasAccountsPortal.Infrastructure.Services
             return result;
         }
 
+        public async Task<(string? BookingId, string? DocumentNumber)> ResolveBookingRefAsync(string? serviceType, string externalReference, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(externalReference))
+                return (null, null);
+
+            try
+            {
+                var url = $"api/internal/operations/resolve-booking-ref?serviceType={Uri.EscapeDataString(serviceType ?? string.Empty)}&externalReference={Uri.EscapeDataString(externalReference.Trim())}";
+                using var response = await _httpClient.GetAsync(url, cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                    return (null, null);
+
+                var dto = await response.Content.ReadFromJsonAsync<ResolvedBookingRefDto>(JsonOptions, cancellationToken: cancellationToken);
+                return (dto?.BookingId, dto?.DocumentNumber);
+            }
+            catch
+            {
+                return (null, null);
+            }
+        }
+
+        private sealed class ResolvedBookingRefDto
+        {
+            public string? BookingId { get; set; }
+            public string? DocumentNumber { get; set; }
+        }
+
         public async Task NotifySupplierPaymentCancelledAsync(
             long paymentId,
             string? serviceType,

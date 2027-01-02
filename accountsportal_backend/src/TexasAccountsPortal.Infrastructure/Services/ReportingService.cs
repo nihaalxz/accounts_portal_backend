@@ -643,30 +643,24 @@ namespace TexasAccountsPortal.Infrastructure.Services
             CancellationToken cancellationToken)
         {
             var now = TexasAccountsPortal.Domain.Common.BahrainTime.Now;
-            var start = startDate ?? new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
-            var end = endDate ?? now.Date;
+            var start = (startDate ?? new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)).Date;
+            var end = (endDate ?? now.Date).Date.AddDays(1).AddTicks(-1);
 
-            // Ensure inclusive day boundaries
-            start = start.Date;
-            end = end.Date.AddDays(1).AddTicks(-1);
+            // Convert Bahrain local bounds (UTC+3) to exact UTC for Sales Portal queries & UTC timestamp columns
+            var startUtc = TexasAccountsPortal.Domain.Common.BahrainTime.ToUtc(start);
+            var endUtc = TexasAccountsPortal.Domain.Common.BahrainTime.ToUtc(end);
 
-            // 1. Fetch booking financials from Sales Portal (single source of truth)
-            var bookingSummary = await _salesPortalClient.GetBookingFinancialsSummaryAsync(start, end, dealStatus, salesmanId, cancellationToken);
+            // 1. Fetch realized booking financials from Sales Portal (already net of SalesReturns, PurchaseReturns, Cancellations, Rejections, and excluding Open Deals)
+            var bookingSummary = await _salesPortalClient.GetBookingFinancialsSummaryAsync(startUtc, endUtc, dealStatus, salesmanId, cancellationToken);
             if (bookingSummary == null)
             {
                 throw new InvalidOperationException("Failed to retrieve booking financials summary from Sales Portal.");
             }
 
-            // 2. Fetch approved returns in date range
-            var approvedSalesReturns = await _db.SalesReturns
-                .AsNoTracking()
-                .Where(r => r.Status == FinancialTransactionStatus.Approved && r.CreatedAt >= start && r.CreatedAt <= end)
-                .SumAsync(r => r.Amount, cancellationToken);
-
-            var approvedPurchaseReturns = await _db.PurchaseReturns
-                .AsNoTracking()
-                .Where(r => r.Status == FinancialTransactionStatus.Approved && r.CreatedAt >= start && r.CreatedAt <= end)
-                .SumAsync(r => r.Amount, cancellationToken);
+            // SalesReturns & PurchaseReturns are already netted inside SalesPortal realized revenue/COGS/final profit;
+            // keep return deductions at 0 here so they are never subtracted twice.
+            var approvedSalesReturns = 0m;
+            var approvedPurchaseReturns = 0m;
 
             // 3. Map service line items
             var revenueItems = new List<ServiceFinancialLineItem>();
@@ -711,11 +705,12 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var grossProfit = finalizedGrossProfit;
             var grossMarginPercentage = netRevenue > 0m ? Math.Round((grossProfit / netRevenue) * 100m, 2) : 0m;
 
-            // 4. Operating Expenses (excludes internal Contra transfers, Liability settlements/debt repayments, Head/Wallet balance withdrawals, and Payroll payouts which are tracked separately under Payroll)
+            // 4. Operating Expenses (excludes internal Contra transfers, Liability settlements/debt repayments, Asset purchases, Head/Wallet balance withdrawals, and Payroll payouts which are tracked separately under Payroll)
             var excludedHeaderIds = await _db.ExpenseHeaders
                 .AsNoTracking()
                 .Where(h => h.Category == "Contra"
                          || h.Category == "Liability"
+                         || h.Category == "Asset"
                          || h.Name == "Internal Contra Transfer"
                          || h.Name == "Head Balance Withdrawal")
                 .Select(h => h.Id)
@@ -752,8 +747,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var approvedHeadDiscounts = await _db.HeadDiscounts
                 .AsNoTracking()
                 .Where(d => d.Status == FinancialTransactionStatus.Approved &&
-                            (d.ApprovedAt ?? d.RequestedAt) >= start &&
-                            (d.ApprovedAt ?? d.RequestedAt) <= end)
+                            (d.ApprovedAt ?? d.RequestedAt) >= startUtc &&
+                            (d.ApprovedAt ?? d.RequestedAt) <= endUtc)
                 .ToListAsync(cancellationToken);
 
             if (approvedHeadDiscounts.Count > 0)
@@ -791,31 +786,31 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var isProfitable = netProfit >= 0m;
 
             // 7. Live Reconciliation Check
-            bool reconciled = true;
-            decimal reconciliationDifference = 0m;
-            string reconciliationMessage = "Reconciled: Totals match Salesmen report and Sales Entries.";
+            var diffRevenueMinusCost = Math.Abs((netRevenue - netCostOfSales) - finalizedGrossProfit);
+            bool reconciled = diffRevenueMinusCost < 0.005m;
+            decimal reconciliationDifference = diffRevenueMinusCost;
+            string reconciliationMessage = reconciled
+                ? "Reconciled: Net Revenue - COGS matches Final Profit and Salesmen Report."
+                : $"Variance detected: (Net Revenue - COGS) vs Final Profit diff {diffRevenueMinusCost:F3} BHD.";
 
             try
             {
-                var salesmenReport = await _salesPortalClient.GetSalesmenReportAsync(start, end, cancellationToken);
-                if (salesmenReport != null && !salesmanId.HasValue && (dealStatus == null || dealStatus == "all"))
+                var salesmenReport = await _salesPortalClient.GetSalesmenReportAsync(startUtc, endUtc, cancellationToken);
+                if (salesmenReport != null && !salesmanId.HasValue && (dealStatus == null || string.Equals(dealStatus, "all", StringComparison.OrdinalIgnoreCase)))
                 {
-                    var salesmenTotalSales = salesmenReport.Sum(s => s.TotalSalesValue);
                     var salesmenTotalProfit = salesmenReport.Sum(s => s.TotalFinalProfit);
-                    var diffSales = Math.Abs(bookingSummary.TotalSalesValue - salesmenTotalSales);
                     var diffProfit = Math.Abs(finalizedGrossProfit - salesmenTotalProfit);
-                    reconciliationDifference = diffSales + diffProfit;
+                    reconciliationDifference = diffRevenueMinusCost + diffProfit;
                     reconciled = reconciliationDifference < 0.005m;
                     if (!reconciled)
                     {
-                        reconciliationMessage = $"Variance detected: Sales diff {diffSales:F3} BHD, Profit diff {diffProfit:F3} BHD.";
+                        reconciliationMessage = $"Variance detected: P&L identity diff {diffRevenueMinusCost:F3} BHD, Salesmen Profit diff {diffProfit:F3} BHD.";
                     }
                 }
             }
             catch
             {
-                // Non-fatal for reconciliation metadata
-                reconciled = true;
+                // Non-fatal for Salesmen cross-check; preserve internal NetRevenue - COGS identity check
             }
 
             string? salesmanName = null;

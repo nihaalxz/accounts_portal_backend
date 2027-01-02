@@ -612,7 +612,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var payload = JsonSerializer.Serialize(request);
             return await HandleIdempotentCommandAsync("purchase-return", idempotencyKey, payload, async () =>
             {
-                return await _executor.ExecuteInTransactionAsync(async (ct) =>
+                var (response, wasAutoApproved) = await _executor.ExecuteInTransactionAsync(async (ct) =>
                 {
                     var supplier = await _dbContext.FindAsync<Supplier>(new object[] { request.SupplierId }, ct);
                     if (supplier == null)
@@ -679,11 +679,24 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                     if (user.IsMasterAccountant())
                     {
-                        return await _approvalService.ApprovePurchaseReturnAsync(returnEntity.Id, createdBy, null, ct);
+                        var approved = await _approvalService.ApprovePurchaseReturnAsync(returnEntity.Id, createdBy, null, notifySalesPortal: false, ct);
+                        return (approved, true);
                     }
 
-                    return MapToPurchaseResponse(returnEntity, user.Name);
+                    return (MapToPurchaseResponse(returnEntity, user.Name), false);
                 }, cancellationToken);
+
+                if (wasAutoApproved)
+                {
+                    await SettlementApprovalService.NotifySupplierPaymentApprovedSafelyAsync(
+                        _salesPortalClient,
+                        response.ServiceType,
+                        response.OriginalPurchaseReference,
+                        response.Id,
+                        nameof(SettlementService));
+                }
+
+                return response;
             }, cancellationToken);
         }
 
@@ -696,7 +709,7 @@ namespace TexasAccountsPortal.Infrastructure.Services
             var payload = JsonSerializer.Serialize(request);
             return await HandleIdempotentCommandAsync("sales-return", idempotencyKey, payload, async () =>
             {
-                return await _executor.ExecuteInTransactionAsync(async (ct) =>
+                var (response, wasAutoApproved) = await _executor.ExecuteInTransactionAsync(async (ct) =>
                 {
                     var user = await _dbContext.FindAsync<AccountsUser>(new object[] { createdBy }, ct);
                     if (user == null)
@@ -776,13 +789,26 @@ namespace TexasAccountsPortal.Infrastructure.Services
 
                     if (user.IsMasterAccountant())
                     {
-                        return await _approvalService.ApproveSalesReturnAsync(salesReturn.Id, createdBy, null, ct);
+                        var approved = await _approvalService.ApproveSalesReturnAsync(salesReturn.Id, createdBy, null, notifySalesPortal: false, ct);
+                        return (approved, true);
                     }
 
                     var recipientNames = await ResolveSalesReturnRecipientNamesAsync(new[] { salesReturn }, ct);
                     var recipientName = recipientNames.TryGetValue((salesReturn.RecipientType, salesReturn.RecipientId), out var recName) ? recName : null;
-                    return MapToSalesResponse(salesReturn, user.Name, recipientName);
+                    return (MapToSalesResponse(salesReturn, user.Name, recipientName), false);
                 }, cancellationToken);
+
+                if (wasAutoApproved)
+                {
+                    await SettlementApprovalService.NotifySupplierPaymentApprovedSafelyAsync(
+                        _salesPortalClient,
+                        response.ServiceType,
+                        response.OriginalSaleReference,
+                        response.Id,
+                        nameof(SettlementService));
+                }
+
+                return response;
             }, cancellationToken);
         }
 

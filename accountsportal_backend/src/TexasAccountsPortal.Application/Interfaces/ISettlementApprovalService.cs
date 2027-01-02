@@ -40,6 +40,14 @@ namespace TexasAccountsPortal.Application.Interfaces
             string? clientRowVersion,
             CancellationToken cancellationToken);
 
+        Task<PurchaseReturnResponse> ApprovePurchaseReturnAsync(
+            long returnId,
+            long approvedBy,
+            string? clientRowVersion,
+            bool notifySalesPortal,
+            CancellationToken cancellationToken)
+            => ApprovePurchaseReturnAsync(returnId, approvedBy, clientRowVersion, cancellationToken);
+
         Task<PurchaseReturnResponse> RejectPurchaseReturnAsync(
             long returnId,
             long rejectedBy,
@@ -51,6 +59,14 @@ namespace TexasAccountsPortal.Application.Interfaces
             long approvedBy,
             string? clientRowVersion,
             CancellationToken cancellationToken);
+
+        Task<SalesReturnResponse> ApproveSalesReturnAsync(
+            long returnId,
+            long approvedBy,
+            string? clientRowVersion,
+            bool notifySalesPortal,
+            CancellationToken cancellationToken)
+            => ApproveSalesReturnAsync(returnId, approvedBy, clientRowVersion, cancellationToken);
 
         Task<SalesReturnResponse> RejectSalesReturnAsync(
             long returnId,
