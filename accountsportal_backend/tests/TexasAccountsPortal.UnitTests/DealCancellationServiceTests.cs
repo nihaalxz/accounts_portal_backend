@@ -389,5 +389,159 @@ namespace TexasAccountsPortal.UnitTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateRequestAsync(new CreateDealCancellationRequest("Flight", 602), 1, true));
         }
+
+        private sealed class FakeDealCancelOperationalPortalClient : IOperationalPortalClient
+        {
+            private readonly DealCancellationListResponse? _response;
+            public string? LastStatus { get; private set; }
+            public string? LastServiceType { get; private set; }
+            public DateTime? LastStartDate { get; private set; }
+            public DateTime? LastEndDate { get; private set; }
+
+            public FakeDealCancelOperationalPortalClient(DealCancellationListResponse? response)
+            {
+                _response = response;
+            }
+
+            public Task SyncStaffAsync(string name, string email, string? password, string userType, List<string>? permissions, bool isActive, CancellationToken ct)
+                => Task.CompletedTask;
+            public Task<IEnumerable<OperationalUserResponse>> GetOperationalUsersAsync(CancellationToken ct)
+                => Task.FromResult<IEnumerable<OperationalUserResponse>>(Array.Empty<OperationalUserResponse>());
+            public Task ToggleOperationalUserStatusAsync(long id, bool isActive, CancellationToken ct)
+                => Task.CompletedTask;
+            public Task ResetOperationalUserPasswordAsync(long id, string newPassword, CancellationToken ct)
+                => Task.CompletedTask;
+            public Task UpdateOperationalUserEmailAsync(long id, string newEmail, CancellationToken ct)
+                => Task.CompletedTask;
+            public Task<IEnumerable<Contracts.Staff.WorkloadLimitResponse>> GetWorkloadLimitsAsync(CancellationToken ct)
+                => Task.FromResult<IEnumerable<Contracts.Staff.WorkloadLimitResponse>>(Array.Empty<Contracts.Staff.WorkloadLimitResponse>());
+            public Task UpdateWorkloadLimitsAsync(Contracts.Staff.UpdateWorkloadLimitsBatchRequest request, CancellationToken ct)
+                => Task.CompletedTask;
+
+            public Task<DealCancellationListResponse?> GetDealCancellationsAsync(
+                string? status = null,
+                string? serviceType = "Visa",
+                string? search = null,
+                DateTime? startDate = null,
+                DateTime? endDate = null,
+                int page = 1,
+                int pageSize = 250,
+                CancellationToken ct = default)
+            {
+                LastStatus = status;
+                LastServiceType = serviceType;
+                LastStartDate = startDate;
+                LastEndDate = endDate;
+                return Task.FromResult(_response);
+            }
+        }
+
+        [Fact]
+        public async Task GetListAsync_MergesOperationsVisaItemsAsReadOnly_AndSortsApprovedByReviewedAtDesc()
+        {
+            var options = new DbContextOptionsBuilder<AccountsDbContext>()
+                .UseInMemoryDatabase($"DealCancelMerge_{Guid.NewGuid()}")
+                .Options;
+            await using var db = new AccountsDbContext(options);
+
+            db.DealCancellationRequests.AddRange(
+                new DealCancellationRequest
+                {
+                    Id = 1,
+                    ServiceType = "VFS",
+                    EntityId = 52,
+                    DocumentNumber = "TXSVFS833758",
+                    ClientType = "customer",
+                    HeadId = 640,
+                    RecipientName = "Customer A",
+                    PayableAmount = 100m,
+                    ApprovedSupplierCost = 20m,
+                    AdditionalDeduction = 0m,
+                    RecreditAmount = 80m,
+                    Status = "Approved",
+                    RequestedByUserId = 4,
+                    RequestedByName = "ZAHEES",
+                    RequestedAt = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc),
+                    ReviewedByUserId = 9,
+                    ReviewedByName = "SHAYYAN",
+                    ReviewedAt = new DateTime(2026, 12, 31, 15, 0, 0, DateTimeKind.Utc)
+                },
+                new DealCancellationRequest
+                {
+                    Id = 2,
+                    ServiceType = "Flight",
+                    EntityId = 10,
+                    DocumentNumber = "TXSFLT000010",
+                    ClientType = "customer",
+                    HeadId = 641,
+                    RecipientName = "Customer B",
+                    PayableAmount = 200m,
+                    ApprovedSupplierCost = 0m,
+                    AdditionalDeduction = 0m,
+                    RecreditAmount = 200m,
+                    Status = "Approved",
+                    RequestedByUserId = 4,
+                    RequestedByName = "ZAHEES",
+                    RequestedAt = new DateTime(2027, 1, 1, 9, 0, 0, DateTimeKind.Utc),
+                    ReviewedByUserId = 9,
+                    ReviewedByName = "SHAYYAN",
+                    ReviewedAt = new DateTime(2027, 1, 1, 12, 0, 0, DateTimeKind.Utc)
+                });
+            await db.SaveChangesAsync();
+
+            var opsList = new DealCancellationListResponse(
+                Items: new List<DealCancellationResponse>
+                {
+                    new(
+                        Id: 20094,
+                        ServiceType: "Visa",
+                        EntityId: 32707,
+                        DocumentNumber: "TXSVISA1000024",
+                        ClientType: "customer",
+                        HeadId: 901,
+                        AgentId: null,
+                        RecipientName: "Visa Client",
+                        SalesmanName: "SHARAF",
+                        PayableAmount: 15m,
+                        ApprovedSupplierCost: 7m,
+                        AdditionalDeduction: 0m,
+                        RecreditAmount: 8m,
+                        Reason: "Cancelled",
+                        Status: "Approved",
+                        RequestedByUserId: 2,
+                        RequestedByName: "SHAMJAD",
+                        RequestedAt: new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc),
+                        ReviewedByUserId: 1,
+                        ReviewedByName: "Admin",
+                        ReviewedAt: new DateTime(2027, 1, 2, 14, 35, 0, DateTimeKind.Utc),
+                        ReviewNote: null)
+                },
+                TotalCount: 1,
+                Page: 1,
+                PageSize: 250,
+                Summary: new DealCancellationSummaryCounts(PendingCount: 1, PendingTotalAmount: 10m, ApprovedCount: 99, RejectedCount: 4));
+
+            var opsClient = new FakeDealCancelOperationalPortalClient(opsList);
+            var service = new DealCancellationService(db, new RecordingDealCancelSalesPortalClient(), opsClient);
+
+            var res = await service.GetListAsync(status: "Approved", page: 1, pageSize: 250);
+
+            Assert.Equal("Visa", opsClient.LastServiceType);
+            Assert.Equal(3, res.TotalCount);
+            Assert.Equal(3, res.Items.Count);
+            Assert.Equal(101, res.Summary.ApprovedCount);
+            Assert.Equal(1, res.Summary.PendingCount);
+            Assert.Equal(4, res.Summary.RejectedCount);
+
+            // Ordered by ReviewedAt desc: Visa (2027-01-02) comes first despite older RequestedAt (2026-12-20)
+            Assert.Equal("TXSVISA1000024", res.Items[0].DocumentNumber);
+            Assert.True(res.Items[0].IsReadOnly);
+            Assert.Equal("operations", res.Items[0].SourcePortal);
+
+            Assert.Equal("TXSFLT000010", res.Items[1].DocumentNumber);
+            Assert.False(res.Items[1].IsReadOnly);
+            Assert.Equal("accounts", res.Items[1].SourcePortal);
+            Assert.Equal("TXSVFS833758", res.Items[2].DocumentNumber);
+        }
     }
 }

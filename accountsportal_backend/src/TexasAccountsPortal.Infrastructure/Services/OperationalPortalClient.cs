@@ -2,12 +2,14 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TexasAccountsPortal.Application.Interfaces;
+using TexasAccountsPortal.Contracts.DealCancellations;
 using TexasAccountsPortal.Contracts.Staff;
 using TexasAccountsPortal.Infrastructure.Options;
 
@@ -135,6 +137,45 @@ namespace TexasAccountsPortal.Infrastructure.Services
                 var errBody = await response.Content.ReadAsStringAsync(ct);
                 _logger.LogError("Operational Portal workload limits update failed ({(int)response.StatusCode}): {ErrBody}", (int)response.StatusCode, errBody);
                 throw new HttpRequestException($"Operational Portal workload limits update failed ({(int)response.StatusCode}): {errBody}");
+            }
+        }
+
+        public async Task<DealCancellationListResponse?> GetDealCancellationsAsync(
+            string? status = null,
+            string? serviceType = "Visa",
+            string? search = null,
+            DateTime? startDate = null,
+            DateTime? endDate = null,
+            int page = 1,
+            int pageSize = 250,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var queryParts = new List<string>
+                {
+                    $"page={Math.Max(1, page)}",
+                    $"pageSize={Math.Clamp(pageSize, 1, 500)}"
+                };
+
+                if (!string.IsNullOrWhiteSpace(status))
+                    queryParts.Add($"status={Uri.EscapeDataString(status.Trim())}");
+                if (!string.IsNullOrWhiteSpace(serviceType))
+                    queryParts.Add($"serviceType={Uri.EscapeDataString(serviceType.Trim())}");
+                if (!string.IsNullOrWhiteSpace(search))
+                    queryParts.Add($"search={Uri.EscapeDataString(search.Trim())}");
+                if (startDate.HasValue)
+                    queryParts.Add($"startDate={Uri.EscapeDataString(startDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
+                if (endDate.HasValue)
+                    queryParts.Add($"endDate={Uri.EscapeDataString(endDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
+
+                var url = "api/deal-cancellations/internal?" + string.Join("&", queryParts);
+                return await _httpClient.GetFromJsonAsync<DealCancellationListResponse>(url, JsonOptions, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch Operations Visa deal cancellations from Operational Portal at {BaseAddress}", _httpClient.BaseAddress);
+                return null;
             }
         }
     }

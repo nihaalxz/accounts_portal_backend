@@ -17,11 +17,16 @@ namespace TexasAccountsPortal.Infrastructure.Services
     {
         private readonly IAccountsDbContext _db;
         private readonly ISalesPortalClient _salesClient;
+        private readonly IOperationalPortalClient? _operationalPortalClient;
 
-        public DealCancellationService(IAccountsDbContext db, ISalesPortalClient salesClient)
+        public DealCancellationService(
+            IAccountsDbContext db,
+            ISalesPortalClient salesClient,
+            IOperationalPortalClient? operationalPortalClient = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _salesClient = salesClient ?? throw new ArgumentNullException(nameof(salesClient));
+            _operationalPortalClient = operationalPortalClient;
         }
 
         public static string? NormalizeServiceType(string? serviceType)
@@ -250,80 +255,143 @@ namespace TexasAccountsPortal.Infrastructure.Services
             page = Math.Max(1, page);
             pageSize = Math.Clamp(pageSize, 1, 250);
 
-            var allBase = _db.DealCancellationRequests.AsNoTracking();
-            var pendingCount = await allBase.CountAsync(r => r.Status == "Pending", ct);
-            var pendingTotalAmount = await allBase
-                .Where(r => r.Status == "Pending")
-                .SumAsync(r => (decimal?)r.RecreditAmount, ct) ?? 0m;
-            var approvedCount = await allBase.CountAsync(r => r.Status == "Approved", ct);
-            var rejectedCount = await allBase.CountAsync(r => r.Status == "Rejected", ct);
+            var hasServiceFilter = !string.IsNullOrWhiteSpace(serviceType) && !string.Equals(serviceType, "All", StringComparison.OrdinalIgnoreCase);
+            var canonicalLocalType = hasServiceFilter ? NormalizeServiceType(serviceType) : null;
+            var rawServiceNorm = (serviceType ?? string.Empty).Trim().ToLowerInvariant();
+            var isVisaFilter = hasServiceFilter && rawServiceNorm is "visa" or "visas" or "visa_application";
+            var includeLocal = !hasServiceFilter || canonicalLocalType != null;
+            var includeOperationsVisa = _operationalPortalClient != null && (!hasServiceFilter || isVisaFilter);
 
-            var query = allBase;
+            var mergeFetchLimit = Math.Clamp(page * pageSize, 1, 500);
             var normStatus = status?.Trim().ToLowerInvariant();
-            if (!string.IsNullOrWhiteSpace(normStatus) && normStatus != "all")
-            {
-                var matchedStatus = normStatus switch
-                {
-                    "pending" => "Pending",
-                    "approved" => "Approved",
-                    "rejected" => "Rejected",
-                    _ => status!.Trim()
-                };
-                query = query.Where(r => r.Status == matchedStatus);
-            }
 
-            if (!string.IsNullOrWhiteSpace(serviceType) && !string.Equals(serviceType, "All", StringComparison.OrdinalIgnoreCase))
+            Task<DealCancellationListResponse?> opsTask = includeOperationsVisa
+                ? _operationalPortalClient!.GetDealCancellationsAsync(
+                    status: status,
+                    serviceType: "Visa",
+                    search: search,
+                    startDate: startDate,
+                    endDate: endDate,
+                    page: 1,
+                    pageSize: mergeFetchLimit,
+                    ct: ct)
+                : Task.FromResult<DealCancellationListResponse?>(null);
+
+            int localPendingCount = 0;
+            decimal localPendingTotalAmount = 0m;
+            int localApprovedCount = 0;
+            int localRejectedCount = 0;
+            int localTotalCount = 0;
+            List<DealCancellationResponse> localResponses = new();
+
+            if (includeLocal)
             {
-                var canonicalType = NormalizeServiceType(serviceType);
-                if (canonicalType != null)
+                var allBase = _db.DealCancellationRequests.AsNoTracking();
+                if (canonicalLocalType != null)
                 {
-                    query = query.Where(r => r.ServiceType == canonicalType);
+                    allBase = allBase.Where(r => r.ServiceType == canonicalLocalType);
                 }
+
+                localPendingCount = await allBase.CountAsync(r => r.Status == "Pending", ct);
+                localPendingTotalAmount = await allBase
+                    .Where(r => r.Status == "Pending")
+                    .SumAsync(r => (decimal?)r.RecreditAmount, ct) ?? 0m;
+                localApprovedCount = await allBase.CountAsync(r => r.Status == "Approved", ct);
+                localRejectedCount = await allBase.CountAsync(r => r.Status == "Rejected", ct);
+
+                var query = allBase;
+                if (!string.IsNullOrWhiteSpace(normStatus) && normStatus != "all")
+                {
+                    var matchedStatus = normStatus switch
+                    {
+                        "pending" => "Pending",
+                        "approved" => "Approved",
+                        "rejected" => "Rejected",
+                        _ => status!.Trim()
+                    };
+                    query = query.Where(r => r.Status == matchedStatus);
+                }
+
+                var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
+                if (startUtc.HasValue)
+                {
+                    query = normStatus is "approved" or "rejected"
+                        ? query.Where(r => (r.ReviewedAt ?? r.RequestedAt) >= startUtc.Value)
+                        : normStatus == "all"
+                            ? query.Where(r => (r.Status == "Pending" ? r.RequestedAt : (r.ReviewedAt ?? r.RequestedAt)) >= startUtc.Value)
+                            : query.Where(r => r.RequestedAt >= startUtc.Value);
+                }
+                if (endUtc.HasValue)
+                {
+                    query = normStatus is "approved" or "rejected"
+                        ? query.Where(r => (r.ReviewedAt ?? r.RequestedAt) <= endUtc.Value)
+                        : normStatus == "all"
+                            ? query.Where(r => (r.Status == "Pending" ? r.RequestedAt : (r.ReviewedAt ?? r.RequestedAt)) <= endUtc.Value)
+                            : query.Where(r => r.RequestedAt <= endUtc.Value);
+                }
+
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    var term = search.Trim().ToLowerInvariant();
+                    query = query.Where(r =>
+                        (r.DocumentNumber != null && r.DocumentNumber.ToLower().Contains(term)) ||
+                        r.RecipientName.ToLower().Contains(term) ||
+                        (r.SalesmanName != null && r.SalesmanName.ToLower().Contains(term)) ||
+                        r.RequestedByName.ToLower().Contains(term) ||
+                        (r.Reason != null && r.Reason.ToLower().Contains(term)));
+                }
+
+                localTotalCount = await query.CountAsync(ct);
+
+                var orderedLocalQuery = normStatus is "approved" or "rejected"
+                    ? query.OrderByDescending(r => r.ReviewedAt ?? r.RequestedAt).ThenByDescending(r => r.Id)
+                    : query.OrderByDescending(r => r.Status == "Pending")
+                           .ThenByDescending(r => r.Status == "Pending" ? r.RequestedAt : (r.ReviewedAt ?? r.RequestedAt))
+                           .ThenByDescending(r => r.Id);
+
+                var localEntities = await orderedLocalQuery
+                    .Take(mergeFetchLimit)
+                    .ToListAsync(ct);
+
+                localResponses = localEntities.Select(MapToResponse).ToList();
             }
 
-            var (startUtc, endUtc) = BahrainTime.GetUtcRange(startDate, endDate);
-            if (startUtc.HasValue)
-            {
-                query = normStatus == "approved" || normStatus == "rejected"
-                    ? query.Where(r => (r.ReviewedAt ?? r.RequestedAt) >= startUtc.Value)
-                    : query.Where(r => r.RequestedAt >= startUtc.Value);
-            }
-            if (endUtc.HasValue)
-            {
-                query = normStatus == "approved" || normStatus == "rejected"
-                    ? query.Where(r => (r.ReviewedAt ?? r.RequestedAt) <= endUtc.Value)
-                    : query.Where(r => r.RequestedAt <= endUtc.Value);
-            }
+            var opsResult = await opsTask;
+            var opsItems = opsResult?.Items != null
+                ? opsResult.Items.Select(item => item with { IsReadOnly = true, SourcePortal = "operations" }).ToList()
+                : new List<DealCancellationResponse>();
 
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                var term = search.Trim().ToLowerInvariant();
-                query = query.Where(r =>
-                    (r.DocumentNumber != null && r.DocumentNumber.ToLower().Contains(term)) ||
-                    r.RecipientName.ToLower().Contains(term) ||
-                    (r.SalesmanName != null && r.SalesmanName.ToLower().Contains(term)) ||
-                    r.RequestedByName.ToLower().Contains(term) ||
-                    (r.Reason != null && r.Reason.ToLower().Contains(term)));
-            }
+            var merged = new List<DealCancellationResponse>(localResponses.Count + opsItems.Count);
+            merged.AddRange(localResponses);
+            merged.AddRange(opsItems);
 
-            var totalCount = await query.CountAsync(ct);
-            var items = await query
-                .OrderByDescending(r => r.Status == "Pending")
-                .ThenByDescending(r => r.RequestedAt)
+            var sortedMerged = (normStatus is "approved" or "rejected"
+                ? merged
+                    .OrderByDescending(r => r.ReviewedAt ?? r.RequestedAt)
+                    .ThenByDescending(r => r.Id)
+                : merged
+                    .OrderByDescending(r => string.Equals(r.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(r => string.Equals(r.Status, "Pending", StringComparison.OrdinalIgnoreCase)
+                        ? r.RequestedAt
+                        : (r.ReviewedAt ?? r.RequestedAt))
+                    .ThenByDescending(r => r.Id))
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .ToListAsync(ct);
+                .ToList();
+
+            var opsSummary = opsResult?.Summary;
+            var totalCount = localTotalCount + (opsResult?.TotalCount ?? 0);
 
             return new DealCancellationListResponse(
-                Items: items.Select(MapToResponse).ToList(),
+                Items: sortedMerged,
                 TotalCount: totalCount,
                 Page: page,
                 PageSize: pageSize,
                 Summary: new DealCancellationSummaryCounts(
-                    PendingCount: pendingCount,
-                    PendingTotalAmount: pendingTotalAmount,
-                    ApprovedCount: approvedCount,
-                    RejectedCount: rejectedCount)
+                    PendingCount: localPendingCount + (opsSummary?.PendingCount ?? 0),
+                    PendingTotalAmount: localPendingTotalAmount + (opsSummary?.PendingTotalAmount ?? 0m),
+                    ApprovedCount: localApprovedCount + (opsSummary?.ApprovedCount ?? 0),
+                    RejectedCount: localRejectedCount + (opsSummary?.RejectedCount ?? 0))
             );
         }
 
@@ -747,6 +815,8 @@ namespace TexasAccountsPortal.Infrastructure.Services
             ReviewedByUserId: r.ReviewedByUserId,
             ReviewedByName: r.ReviewedByName,
             ReviewedAt: r.ReviewedAt,
-            ReviewNote: r.ReviewNote);
+            ReviewNote: r.ReviewNote,
+            IsReadOnly: false,
+            SourcePortal: "accounts");
     }
 }

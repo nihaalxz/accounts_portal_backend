@@ -38,7 +38,9 @@ namespace TexasAccountsPortal.Contracts.DealCancellations
         long? ReviewedByUserId,
         string? ReviewedByName,
         DateTime? ReviewedAt,
-        string? ReviewNote
+        string? ReviewNote,
+        bool IsReadOnly = false,
+        string? SourcePortal = null
     );
 
     public record DealCancellationSummaryCounts(
